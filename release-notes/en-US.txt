@@ -1,4 +1,4 @@
-- Added "Delete last move" to the menu (available when the last move of the main line or a branch is shown)
-- Added "Undo delete last move": deleted moves can be restored one at a time
-- Added "Restore deleted branches"
-- "Delete branches" is now available only when a branch is shown
+- "Undo delete last move" and "Restore deleted branches" are now one "Undo delete" item that undoes both kinds of deletion in order, as far back as you like
+- Reworked the maximized board: it is available only on screens where it makes the board larger, and the restore button sits where the maximize button was
+- Added "Maximize the board" to the bottom of the menu
+- On phones in landscape, the players are shown on top and the evaluation graph and buttons use the full width below
