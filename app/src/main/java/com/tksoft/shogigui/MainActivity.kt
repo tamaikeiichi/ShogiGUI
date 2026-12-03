@@ -929,9 +929,14 @@ class MainActivity : ComponentActivity() {
                             }
                             val back: @Composable (Modifier) -> Unit = { m -> MaxNavButton(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.nav_previous), canBack, m, goBack) }
                             val forward: @Composable (Modifier) -> Unit = { m -> MaxNavButton(Icons.AutoMirrored.Filled.ArrowForward, stringResource(R.string.nav_next), canForward, m, goForward) }
-                            val restore: @Composable (Modifier) -> Unit = { m -> RestoreButton(m) { maximized = false } }
+                            // 元に戻すボタン。最大化ボタンと同じ形で、最大化ボタンがあった右上 (上側の対局者の右) に置く
+                            val restore: @Composable () -> Unit = {
+                                IconButton(onClick = { maximized = false }) {
+                                    Icon(Icons.Filled.FullscreenExit, stringResource(R.string.restore_board))
+                                }
+                            }
                             if (useSide) {
-                                // 盤の左の列にメニュー・前後の手・元に戻す・反転を縦に並べ、右の列は対局者だけにして盤を広く取る
+                                // 盤の左の列にメニュー・前後の手・反転を縦に並べ、右の列は対局者だけにして盤を広く取る
                                 Row(
                                     modifier = Modifier.fillMaxSize(),
                                     horizontalArrangement = Arrangement.spacedBy(gap),
@@ -946,7 +951,6 @@ class MainActivity : ComponentActivity() {
                                         Column(verticalArrangement = Arrangement.spacedBy(gap)) {
                                             back(Modifier.size(MAX_SIDE_BUTTON))
                                             forward(Modifier.size(MAX_SIDE_BUTTON))
-                                            RestoreButton(Modifier.size(MAX_SIDE_BUTTON), iconOnly = true) { maximized = false }
                                         }
                                         FlipButton { isBoardFlipped = !isBoardFlipped }
                                     }
@@ -956,7 +960,10 @@ class MainActivity : ComponentActivity() {
                                         verticalArrangement = Arrangement.SpaceBetween,
                                         horizontalAlignment = Alignment.CenterHorizontally
                                     ) {
-                                        playerSection(topP, false)
+                                        Row(verticalAlignment = Alignment.Top) {
+                                            Box(modifier = Modifier.weight(1f)) { playerSection(topP, false) }
+                                            restore()
+                                        }
                                         counter()
                                         playerSection(botP, true)
                                     }
@@ -970,13 +977,14 @@ class MainActivity : ComponentActivity() {
                                     Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(gap)) {
                                         MenuButton { showMenu = true }
                                         Box(modifier = Modifier.weight(1f)) { playerSection(topP, false) }
+                                        restore()
                                     }
                                     board(Modifier.width(boardWidth))
                                     Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(gap)) {
                                         FlipButton { isBoardFlipped = !isBoardFlipped }
                                         Box(modifier = Modifier.weight(1f)) { playerSection(botP, true) }
                                     }
-                                    // 親指で押しやすいよう、前後の手と元に戻すを一番下の行に大きく置く
+                                    // 親指で押しやすいよう、前後の手を一番下の行に大きく置く
                                     Row(
                                         modifier = Modifier.fillMaxWidth().height(56.dp),
                                         horizontalArrangement = Arrangement.spacedBy(gap),
@@ -985,7 +993,6 @@ class MainActivity : ComponentActivity() {
                                         back(Modifier.weight(1f))
                                         Box(modifier = Modifier.weight(1.2f), contentAlignment = Alignment.Center) { counter() }
                                         forward(Modifier.weight(1f))
-                                        restore(Modifier.weight(1.6f))
                                     }
                                 }
                             }
@@ -1033,16 +1040,27 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                 }
-                                // スマホの横向きのように高さが足りないときは、形勢グラフとボタンを対局者の列の右に別の列として置き、
-                                // ボタンを2行2列にする (1列に積むとボタンが押しつぶされる)
+                                // スマホの横向きのように高さが足りないときは、上段に両対局者 (名前と持ち駒) を左右に並べ、
+                                // その下に読み筋カード、下段に形勢グラフとボタンを右側の幅いっぱいに置く。
+                                // (対局者・読み筋・形勢グラフ・ボタンを縦1列に積むとボタンが押しつぶされ、
+                                //  形勢グラフを対局者の横の列に置くと幅が狭すぎて読めない)
                                 if (lowSidePanel) {
-                                    playersColumn(Modifier.weight(1f), false)
-                                    Surface(
-                                        color = MaterialTheme.colorScheme.surfaceContainer,
-                                        shape = MaterialTheme.shapes.extraLarge,
-                                        modifier = Modifier.weight(1f).fillMaxHeight()
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) { controls(true) }
+                                    Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                                        Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(gap)) {
+                                            Box(modifier = Modifier.weight(1f)) { playerSection(topP, false) }
+                                            Box(modifier = Modifier.weight(1f)) { playerSection(botP, false) }
+                                            // 右上の最大化ボタン (最大化して盤が大きくなるときだけ)
+                                            if (canMaximize) IconButton(onClick = { maximized = true }) {
+                                                Icon(Icons.Filled.Fullscreen, stringResource(R.string.maximize_board))
+                                            }
+                                        }
+                                        Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                                            pvCards()
+                                        }
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.surfaceContainer,
+                                            shape = MaterialTheme.shapes.extraLarge
+                                        ) { controls(false) }
                                     }
                                 } else {
                                     playersColumn(Modifier.weight(1f), sidePanel)
@@ -2081,24 +2099,26 @@ private fun computeMaxLayout(maxWidth: Dp, maxHeight: Dp, nameHeight: Dp, extraH
         return cell / boardCellAspect * rows + 8.dp
     }
     val stackControlsHeight = 56.dp
-    // 横に並べるときの左の列 (メニュー・前後の手・元に戻す・反転) の高さと、右の列の最小の幅 (名前が収まる幅)
-    val sideButtonsHeight = 48.dp * 2 + MAX_SIDE_BUTTON * 3 + gap * 4
+    // 上側の対局者の右に置く元に戻すボタンの幅
+    val restoreWidth = 48.dp
+    // 横に並べるときの左の列 (メニュー・前後の手・反転) の高さと、右の列の最小の幅 (名前が収まる幅)
+    val sideButtonsHeight = 48.dp * 2 + MAX_SIDE_BUTTON * 2 + gap * 3
     val minSideWidth = 200.dp
-    // 上下に積む: [メニュー | 上の対局者] / 盤 / [反転 | 下の対局者] / ボタンの行
+    // 上下に積む: [メニュー | 上の対局者 | 元に戻す] / 盤 / [反転 | 下の対局者] / 前後の手の行
     fun stackFits(cell: Dp): Boolean {
         val boardWidth = cell * 9 + boardExtraWidth
         if (boardWidth > maxWidth) return false
-        val players = (nameHeight + handHeight(maxWidth - sideButton - gap, cell)) * 2
+        val players = (nameHeight + handHeight(maxWidth - sideButton - restoreWidth - gap * 2, cell)) * 2
         return players + boardHeightForWidth(boardWidth, extraHeight) + stackControlsHeight + gap * 3 <= maxHeight
     }
-    // 横に並べる: [メニュー・前後の手・元に戻す・反転] 盤 [上の対局者 / 手数 / 下の対局者]
+    // 横に並べる: [メニュー・前後の手・反転] 盤 [上の対局者と元に戻す / 手数 / 下の対局者]
     fun sideFits(cell: Dp): Boolean {
         if (sideButtonsHeight > maxHeight) return false
         val boardWidth = cell * 9 + boardExtraWidth
         if (boardHeightForWidth(boardWidth, extraHeight) > maxHeight) return false
         val sideWidth = maxWidth - MAX_SIDE_BUTTON - boardWidth - gap * 2
         if (sideWidth < minSideWidth) return false
-        val players = (nameHeight + handHeight(sideWidth, cell)) * 2
+        val players = (nameHeight + handHeight(sideWidth - restoreWidth, cell)) * 2
         return players + 24.dp + gap * 2 <= maxHeight
     }
     // 一番大きく入るマスの幅を 0.5dp 刻みで探す
@@ -2126,29 +2146,6 @@ private fun MaxNavButton(icon: androidx.compose.ui.graphics.vector.ImageVector, 
         contentAlignment = Alignment.Center
     ) {
         Icon(icon, contentDescription = description, tint = if (enabled) content else content.copy(alpha = 0.38f), modifier = Modifier.size(28.dp))
-    }
-}
-
-// 最大化を元に戻すボタン。前後の手のボタンと同じ高さで、文字も添えて押しやすくする
-@Composable
-private fun RestoreButton(modifier: Modifier = Modifier, iconOnly: Boolean = false, onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        modifier = modifier.height(56.dp)
-    ) {
-        if (iconOnly) Box(contentAlignment = Alignment.Center) {
-            Icon(Icons.Filled.FullscreenExit, contentDescription = stringResource(R.string.restore_board), modifier = Modifier.size(28.dp))
-        } else Row(
-            modifier = Modifier.padding(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(Icons.Filled.FullscreenExit, contentDescription = null, modifier = Modifier.size(26.dp))
-            Text(stringResource(R.string.restore_board), style = MaterialTheme.typography.titleSmall, maxLines = 1)
-        }
     }
 }
 
