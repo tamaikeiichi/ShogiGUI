@@ -577,9 +577,13 @@ fun PlayerInfoContent(name: String, mark: String, isFlipped: Boolean = false, ga
             Text(text = name, style = MaterialTheme.typography.titleMedium.copy(fontSize = fontSize), color = nameColor, maxLines = 1, softWrap = false, onTextLayout = { if (it.hasVisualOverflow && fontSize > 8.sp) fontSize *= 0.9f })
         }
         if (remainingMs != null) {
+            // 狭い列でも「5:00」が切れないよう、収まらなければ字を小さくする
+            var timeFontSize by remember { mutableStateOf(14.sp) }
             Text(
                 text = formatRemainingTime(LocalContext.current, remainingMs),
-                style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp),
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = timeFontSize),
+                softWrap = false,
+                onTextLayout = { if (it.hasVisualOverflow && timeFontSize > 8.sp) timeFontSize *= 0.9f },
                 color = if (remainingMs in 0L..59_999L) MaterialTheme.colorScheme.error
                         else MaterialTheme.colorScheme.onSurfaceVariant,
                 fontWeight = FontWeight.Medium,

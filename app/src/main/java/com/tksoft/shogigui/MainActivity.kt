@@ -744,7 +744,7 @@ class MainActivity : ComponentActivity() {
                     }, isBoardFlipped, boardModifier, currentNode.lastFrom, currentNode.lastTo, currentNode.pvColorIndex, moveArrows, onBoardBoxPositioned)
                 }
 
-                // 横長レイアウトで盤を最大化しているか (bottomBar と読み筋カードを隠し、盤の上に1行だけ置く)
+                // 盤を最大化しているか (どのレイアウトでも、盤・対局者・前後の手のボタン・メニューだけを置く)
                 var maximized by rememberSaveable { mutableStateOf(false) }
                 // レイアウトは3種類:
                 //  portrait  … 縦長。上から対局者・盤・対局者・読み筋カード、形勢グラフとボタンは下部バー (スマホ、タブレットの縦向き)
@@ -762,14 +762,33 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 val isWide = effectiveLayout != LAYOUT_PORTRAIT
-                val showMaximized = maximized && isWide
+                val showMaximized = maximized
                 androidx.activity.compose.BackHandler(enabled = showMaximized) { maximized = false }
+                // 名前の行の高さ。測った値を使うが、まだ測っていないときや縮んだ値に引きずられないよう、
+                // 名前の字 (20sp) と上下の余白 (4dp ずつ) の高さを下限にする
+                val nameMeasurer = androidx.compose.ui.text.rememberTextMeasurer()
+                val nameLineHeight = remember(nameMeasurer) { nameMeasurer.measure("▲", androidx.compose.ui.text.TextStyle(fontSize = 20.sp)).size.height }
+                val nameHeight = with(density) { maxOf((nameHeights.values.maxOrNull() ?: 0).toDp(), nameLineHeight.toDp() + 8.dp) }
+                // 最大化して盤が大きくなるときだけ最大化できるようにする。通常の表示で描いた盤の幅と、
+                // 最大化したときの盤の幅 (画面からシステムバーと余白 8dp ずつを除いた広さで計算) を比べる
+                var normalBoardWidth by remember { mutableStateOf(0.dp) }
+                val windowSize = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
+                val insets = WindowInsets.safeDrawing
+                val maxBoardWidth = with(density) {
+                    val w = (windowSize.width - insets.getLeft(this, androidx.compose.ui.unit.LayoutDirection.Ltr) - insets.getRight(this, androidx.compose.ui.unit.LayoutDirection.Ltr)).toDp() - 16.dp
+                    val h = (windowSize.height - insets.getTop(this) - insets.getBottom(this)).toDp() - 16.dp
+                    computeMaxLayout(w, h, nameHeight, boardExtraHeight()).cell * 9 + boardExtraWidth
+                }
+                val canMaximize = maxBoardWidth > normalBoardWidth * 1.05f
+                // 画面の大きさが変わったら (回転・Fold の開閉) 最大化をやめる。最大化の意味があるかどうかも変わるため
+                var lastWindowSize by remember { mutableStateOf(windowSize) }
+                if (windowSize != lastWindowSize) { lastWindowSize = windowSize; maximized = false }
                 // landscape では形勢グラフとボタンを下部バーではなく右の列の下に置き、盤を画面の高さいっぱいに大きくする
                 val sidePanel = effectiveLayout == LAYOUT_LANDSCAPE && !showMaximized
-                if (sidePanel) SideEffect { bottomBarHeightPx = 0 }
+                if (sidePanel || showMaximized) SideEffect { bottomBarHeightPx = 0 }
 
                 // 形勢グラフ (樹形図) とボタンの行。下部バーか、横長の画面では右の列の下に置く
-                val controls: @Composable () -> Unit = {
+                val controls: @Composable (Boolean) -> Unit = { grid ->
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -783,15 +802,18 @@ class MainActivity : ComponentActivity() {
                                     currentNode = node
                                 }
                                 Spacer(modifier = Modifier.height(8.dp))
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    val clipboard = LocalClipboardManager.current
+                                val clipboard = LocalClipboardManager.current
+                                val inGame = humanPlayer != null
+                                // ボタンを1列か、狭い列では2行2列に並べる
+                                val buttons = mutableListOf<@Composable RowScope.() -> Unit>()
+                                buttons.add {
                                     BarButton(
                                         icon = { Icon(Icons.Default.ContentPaste, stringResource(R.string.action_load_from_clipboard_desc)) },
                                         label = stringResource(R.string.action_load_from_clipboard_label),
                                         onClick = { clipboard.getText()?.text?.let(loadKifuText) }
                                     )
-
-                                    val inGame = humanPlayer != null
+                                }
+                                buttons.add {
                                     val analyzeActive = inGame || (isAnalysisMode && !isAutoAnalysis)
                                     BarButton(
                                         icon = { Icon(painterResource(if (analyzeActive) R.drawable.stop_circle_24px else R.drawable.network_intelligence_24px), stringResource(R.string.action_analyze)) },
@@ -814,9 +836,10 @@ class MainActivity : ComponentActivity() {
                                             }
                                         }
                                     )
-
-                                    // 対局中は解析・本譜を使わないので、対局の中止だけを置く
-                                    if (!inGame) {
+                                }
+                                // 対局中は解析・本譜を使わないので、対局の中止だけを置く
+                                if (!inGame) {
+                                    buttons.add {
                                         BarButton(
                                             icon = {
                                                 if (isAutoAnalysis) Icon(painterResource(R.drawable.stop_circle_24px), stringResource(R.string.action_stop))
@@ -833,7 +856,8 @@ class MainActivity : ComponentActivity() {
                                                 }
                                             }
                                         )
-
+                                    }
+                                    buttons.add {
                                         BarButton(
                                             icon = { Icon(painterResource(R.drawable.undo_24px), stringResource(R.string.action_main_line)) },
                                             label = stringResource(R.string.action_main_line),
@@ -855,6 +879,13 @@ class MainActivity : ComponentActivity() {
                                         )
                                     }
                                 }
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    buttons.chunked(if (grid) 2 else buttons.size).forEach { line ->
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            line.forEach { it() }
+                                        }
+                                    }
+                                }
                             }
                 }
 
@@ -869,63 +900,95 @@ class MainActivity : ComponentActivity() {
                                 .fillMaxWidth()
                                 .onSizeChanged { bottomBarHeightPx = it.height }
                         ) {
-                            Box(modifier = Modifier.navigationBarsPadding()) { controls() }
+                            Box(modifier = Modifier.navigationBarsPadding()) { controls(false) }
                         }
                     }
                 ) { innerPadding ->
                     if (showMaximized) {
-                        // 最大化: 1行目にメニュー・両対局者 (名前と持ち駒)・元に戻すボタン、その下に盤を残りの高さいっぱいに置く
+                        // 最大化: 盤・両対局者 (名前と持ち駒)・前後の手と元に戻すボタン・メニューだけを置く。
+                        // 上下に積む並べ方 (縦長の画面向き) と、盤の右に対局者とボタンを置く並べ方 (横長の画面向き) の
+                        // 両方で盤のマスの大きさを計算し、盤が大きくなる方を使う
                         BoxWithConstraints(modifier = Modifier.fillMaxSize().padding(innerPadding).padding(8.dp)) {
                             val gap = 8.dp
-                            val extraHeight = boardExtraHeight()
-                            // 持ち駒は盤のマスと同じ大きさにするので、1行目の高さは名前と持ち駒の行数で決まる。
-                            // 持ち駒の行 (7種類が並ぶ行数) が少なくて済む一番大きいマスを探す。
-                            // 1行目の高さ = 名前 + 持ち駒の余白 8dp + rows × マスの高さ なので、
-                            // 盤の高さ (9マス) と合わせると マス幅 × (9 + rows) / aspect = 残りの高さ
-                            // 名前の行の高さは測った値を使うが、1行目が低すぎて名前が縮んだ値に引きずられないよう、
-                            // 名前の字 (20sp) と上下の余白 (4dp ずつ) の高さを下限にする
-                            val nameMeasurer = androidx.compose.ui.text.rememberTextMeasurer()
-                            val nameLineHeight = remember(nameMeasurer) { nameMeasurer.measure("▲", androidx.compose.ui.text.TextStyle(fontSize = 20.sp)).size.height }
-                            val nameHeight = with(density) { maxOf((nameHeights.values.maxOrNull() ?: 0).toDp(), nameLineHeight.toDp() + 8.dp) }
-                            val playerWidth = (maxWidth - 48.dp * 4 - 16.dp * 5) / 2
-                            val rest = maxHeight - gap - nameHeight - 8.dp - extraHeight
-                            var cell = 0.dp
-                            for (rows in 1..7) {
-                                cell = minOf(rest * boardCellAspect / (9 + rows), (maxWidth - boardExtraWidth) / 9).coerceAtLeast(0.dp)
-                                val perRow = ((playerWidth - 8.dp) / (cell + 4.dp)).toInt()
-                                if (perRow * rows >= 7) break
-                            }
+                            val maxLayout = computeMaxLayout(maxWidth, maxHeight, nameHeight, boardExtraHeight())
+                            val useSide = maxLayout.side
+                            val cell = maxLayout.cell
                             SideEffect { handCellWidth = cell }
                             val boardWidth = cell * 9 + boardExtraWidth
-                            val headerHeight = maxOf(48.dp, maxHeight - gap - boardHeightForWidth(boardWidth, extraHeight))
-                            Column(
-                                modifier = Modifier.fillMaxSize(),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(gap)
-                            ) {
+                            val index = currentPath.indexOf(currentNode).coerceAtLeast(0)
+                            val canBack = index > 0
+                            val canForward = index < currentPath.size - 1
+                            val goBack = { currentPath.indexOf(currentNode).takeIf { it > 0 }?.let { currentNode = currentPath[it - 1] }; Unit }
+                            val goForward = { currentPath.indexOf(currentNode).takeIf { it in 0 until currentPath.size - 1 }?.let { currentNode = currentPath[it + 1] }; Unit }
+                            val counter: @Composable () -> Unit = {
+                                Text(
+                                    stringResource(R.string.move_counter, currentNode.moveCount, (currentPath.size - 1).coerceAtLeast(0)),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 1
+                                )
+                            }
+                            val back: @Composable (Modifier) -> Unit = { m -> MaxNavButton(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.nav_previous), canBack, m, goBack) }
+                            val forward: @Composable (Modifier) -> Unit = { m -> MaxNavButton(Icons.AutoMirrored.Filled.ArrowForward, stringResource(R.string.nav_next), canForward, m, goForward) }
+                            val restore: @Composable (Modifier) -> Unit = { m -> RestoreButton(m) { maximized = false } }
+                            if (useSide) {
+                                // 盤の左の列にメニュー・前後の手・元に戻す・反転を縦に並べ、右の列は対局者だけにして盤を広く取る
                                 Row(
-                                    modifier = Modifier.fillMaxWidth().height(headerHeight),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                                    modifier = Modifier.fillMaxSize(),
+                                    horizontalArrangement = Arrangement.spacedBy(gap),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    MenuButton { showMenu = true }
-                                    Box(modifier = Modifier.weight(1f)) { playerSection(topP, false) }
-                                    Box(modifier = Modifier.weight(1f)) { playerSection(botP, true) }
-                                    // bottomBar の形勢グラフの左右にある矢印と同じ、前の手・次の手 (長押しで連続)
-                                    val index = currentPath.indexOf(currentNode).coerceAtLeast(0)
-                                    NavButton(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.nav_previous), enabled = index > 0) {
-                                        currentPath.indexOf(currentNode).takeIf { it > 0 }?.let { currentNode = currentPath[it - 1] }
+                                    Column(
+                                        modifier = Modifier.width(MAX_SIDE_BUTTON).fillMaxHeight(),
+                                        verticalArrangement = Arrangement.SpaceBetween,
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        MenuButton { showMenu = true }
+                                        Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+                                            back(Modifier.size(MAX_SIDE_BUTTON))
+                                            forward(Modifier.size(MAX_SIDE_BUTTON))
+                                            RestoreButton(Modifier.size(MAX_SIDE_BUTTON), iconOnly = true) { maximized = false }
+                                        }
+                                        FlipButton { isBoardFlipped = !isBoardFlipped }
                                     }
-                                    NavButton(Icons.AutoMirrored.Filled.ArrowForward, stringResource(R.string.nav_next), enabled = index < currentPath.size - 1) {
-                                        currentPath.indexOf(currentNode).takeIf { it in 0 until currentPath.size - 1 }?.let { currentNode = currentPath[it + 1] }
-                                    }
-                                    IconButton(onClick = { maximized = false }) {
-                                        Icon(Icons.Filled.FullscreenExit, stringResource(R.string.restore_board))
+                                    board(Modifier.width(boardWidth))
+                                    Column(
+                                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                                        verticalArrangement = Arrangement.SpaceBetween,
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        playerSection(topP, false)
+                                        counter()
+                                        playerSection(botP, true)
                                     }
                                 }
-                                board(Modifier.width(boardWidth))
+                            } else {
+                                Column(
+                                    modifier = Modifier.fillMaxSize(),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(gap, Alignment.CenterVertically)
+                                ) {
+                                    Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(gap)) {
+                                        MenuButton { showMenu = true }
+                                        Box(modifier = Modifier.weight(1f)) { playerSection(topP, false) }
+                                    }
+                                    board(Modifier.width(boardWidth))
+                                    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(gap)) {
+                                        FlipButton { isBoardFlipped = !isBoardFlipped }
+                                        Box(modifier = Modifier.weight(1f)) { playerSection(botP, true) }
+                                    }
+                                    // 親指で押しやすいよう、前後の手と元に戻すを一番下の行に大きく置く
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().height(56.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(gap),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        back(Modifier.weight(1f))
+                                        Box(modifier = Modifier.weight(1.2f), contentAlignment = Alignment.Center) { counter() }
+                                        forward(Modifier.weight(1f))
+                                        restore(Modifier.weight(1.6f))
+                                    }
+                                }
                             }
-                            FlipButton(Modifier.align(Alignment.BottomStart)) { isBoardFlipped = !isBoardFlipped }
                         }
                     } else if (isWide) {
                         // 盤をなるべく大きくするため、左からメニューボタン・盤・(対局者・読み筋カード・対局者) の3列にする
@@ -938,32 +1001,51 @@ class MainActivity : ComponentActivity() {
                             val extraHeight = boardExtraHeight()
                             val boardWidth = minOf(maxWidth - menuWidth - minSideWidth - gap * 2, boardWidthForHeight(maxHeight, extraHeight)).coerceAtLeast(0.dp)
                             // 持ち駒は盤の駒と同じ大きさ。右の列に収まらないときは折り返す
-                            SideEffect { handCellWidth = (boardWidth - boardExtraWidth) / 9 }
+                            SideEffect { handCellWidth = (boardWidth - boardExtraWidth) / 9; normalBoardWidth = boardWidth }
+                            // スマホの横向きのように右の列の高さが足りないか
+                            val lowSidePanel = sidePanel && maxHeight < 560.dp
                             Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
                                 Column(modifier = Modifier.height(boardHeightForWidth(boardWidth, extraHeight)), verticalArrangement = Arrangement.SpaceBetween) {
                                     MenuButton(Modifier.padding(top = 4.dp)) { showMenu = true }
                                     FlipButton { isBoardFlipped = !isBoardFlipped }
                                 }
                                 board(Modifier.width(boardWidth))
-                                Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                                    Row(verticalAlignment = Alignment.Top) {
-                                        Box(modifier = Modifier.weight(1f)) { playerSection(topP, false) }
-                                        // 右上の最大化ボタン
-                                        IconButton(onClick = { maximized = true }) {
-                                            Icon(Icons.Filled.Fullscreen, stringResource(R.string.maximize_board))
+                                // 対局者・読み筋カード・対局者の列
+                                val playersColumn: @Composable (Modifier, Boolean) -> Unit = { m, withControls ->
+                                    Column(modifier = m.fillMaxHeight()) {
+                                        Row(verticalAlignment = Alignment.Top) {
+                                            Box(modifier = Modifier.weight(1f)) { playerSection(topP, false) }
+                                            // 右上の最大化ボタン (最大化して盤が大きくなるときだけ)
+                                            if (canMaximize) IconButton(onClick = { maximized = true }) {
+                                                Icon(Icons.Filled.Fullscreen, stringResource(R.string.maximize_board))
+                                            }
+                                        }
+                                        Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                                            pvCards()
+                                        }
+                                        playerSection(botP, true)
+                                        if (withControls) {
+                                            Spacer(modifier = Modifier.height(8.dp))
+                                            Surface(
+                                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                                shape = MaterialTheme.shapes.extraLarge
+                                            ) { controls(false) }
                                         }
                                     }
-                                    Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-                                        pvCards()
+                                }
+                                // スマホの横向きのように高さが足りないときは、形勢グラフとボタンを対局者の列の右に別の列として置き、
+                                // ボタンを2行2列にする (1列に積むとボタンが押しつぶされる)
+                                if (lowSidePanel) {
+                                    playersColumn(Modifier.weight(1f), false)
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surfaceContainer,
+                                        shape = MaterialTheme.shapes.extraLarge,
+                                        modifier = Modifier.weight(1f).fillMaxHeight()
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) { controls(true) }
                                     }
-                                    playerSection(botP, true)
-                                    if (sidePanel) {
-                                        Spacer(modifier = Modifier.height(8.dp))
-                                        Surface(
-                                            color = MaterialTheme.colorScheme.surfaceContainer,
-                                            shape = MaterialTheme.shapes.extraLarge
-                                        ) { controls() }
-                                    }
+                                } else {
+                                    playersColumn(Modifier.weight(1f), sidePanel)
                                 }
                             }
                         }
@@ -990,7 +1072,7 @@ class MainActivity : ComponentActivity() {
                             }
                             // 持ち駒は盤の駒と同じ大きさにする
                             val cell = (boardWidth - boardExtraWidth) / 9
-                            SideEffect { handCellWidth = cell }
+                            SideEffect { handCellWidth = cell; normalBoardWidth = boardWidth }
                             Column(modifier = Modifier.fillMaxSize().verticalScroll(boardAreaScrollState), horizontalAlignment = Alignment.CenterHorizontally) {
                                 playerSection(topP, false)
                                 // 盤を少しでも大きくするため、画面の端との余白は狭くする
@@ -1021,7 +1103,7 @@ class MainActivity : ComponentActivity() {
                     handCoordinates = { type -> handPieceCoords[Pair(currentPlayer, type)] },
                     boardCoordinates = boardBoxCoords,
                     modifier = Modifier.fillMaxSize(),
-                    scrollValue = { boardAreaScrollState.value }
+                    scrollValue = { if (!showMaximized && !isWide) boardAreaScrollState.value else 0 }
                 )
 
                 // エンジン準備完了の通知 (約1秒)。クリック系の Modifier を付けないので
@@ -1039,7 +1121,7 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         // 下部バーがない横長レイアウトでは、ナビゲーションバーの上に出す
-                        .then(if (sidePanel) Modifier.navigationBarsPadding() else Modifier)
+                        .then(if (sidePanel || showMaximized) Modifier.navigationBarsPadding() else Modifier)
                         .padding(bottom = with(density) { bottomBarHeightPx.toDp() } + 8.dp)
                 ) {
                     var shownName by remember { mutableStateOf("") }
@@ -1236,6 +1318,12 @@ class MainActivity : ComponentActivity() {
                                     importKifuLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "*/*"))
                                     showMenu = false
                                 })
+                            // 一番下に、盤の最大化 / 元に戻す
+                            MenuItem(if (maximized) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
+                                text = { Text(stringResource(if (maximized) R.string.menu_restore_board else R.string.maximize_board)) },
+                                // 最大化しても盤が大きくならない画面ではグレーアウトする
+                                enabled = maximized || canMaximize,
+                                onClick = { maximized = !maximized; showMenu = false })
                     }
                     }
                 }
@@ -1975,18 +2063,92 @@ private const val LAYOUT_PORTRAIT = "portrait"
 private const val LAYOUT_SQUARE = "square"
 private const val LAYOUT_LANDSCAPE = "landscape"
 
-// 最大化したときの前の手・次の手のボタン（長押しで連続）
+// 最大化して盤の横に並べるときの、左の列のボタンの大きさ
+private val MAX_SIDE_BUTTON = 56.dp
+
+// 最大化したときの盤のマスの幅と、盤の左右にボタンと対局者を置くか (false なら上下に積む)
+private class MaxLayout(val cell: Dp, val side: Boolean)
+
+// 最大化したときの並べ方を決める。上下に積む並べ方 (縦長の画面向き) と、盤の右に対局者とボタンを置く
+// 並べ方 (横長の画面向き) の両方で、収まる一番大きいマスの幅を求め、盤が大きくなる方を使う
+private fun computeMaxLayout(maxWidth: Dp, maxHeight: Dp, nameHeight: Dp, extraHeight: Dp): MaxLayout {
+    val gap = 8.dp
+    val sideButton = 48.dp
+    // 持ち駒 (最大7種類) を幅 width に盤の駒と同じ大きさで並べたときの高さ (余白 4dp ずつを含む)
+    fun handHeight(width: Dp, cell: Dp): Dp {
+        val perRow = ((width - 8.dp) / (cell + 4.dp)).toInt().coerceAtLeast(1)
+        val rows = (7 + perRow - 1) / perRow
+        return cell / boardCellAspect * rows + 8.dp
+    }
+    val stackControlsHeight = 56.dp
+    // 横に並べるときの左の列 (メニュー・前後の手・元に戻す・反転) の高さと、右の列の最小の幅 (名前が収まる幅)
+    val sideButtonsHeight = 48.dp * 2 + MAX_SIDE_BUTTON * 3 + gap * 4
+    val minSideWidth = 200.dp
+    // 上下に積む: [メニュー | 上の対局者] / 盤 / [反転 | 下の対局者] / ボタンの行
+    fun stackFits(cell: Dp): Boolean {
+        val boardWidth = cell * 9 + boardExtraWidth
+        if (boardWidth > maxWidth) return false
+        val players = (nameHeight + handHeight(maxWidth - sideButton - gap, cell)) * 2
+        return players + boardHeightForWidth(boardWidth, extraHeight) + stackControlsHeight + gap * 3 <= maxHeight
+    }
+    // 横に並べる: [メニュー・前後の手・元に戻す・反転] 盤 [上の対局者 / 手数 / 下の対局者]
+    fun sideFits(cell: Dp): Boolean {
+        if (sideButtonsHeight > maxHeight) return false
+        val boardWidth = cell * 9 + boardExtraWidth
+        if (boardHeightForWidth(boardWidth, extraHeight) > maxHeight) return false
+        val sideWidth = maxWidth - MAX_SIDE_BUTTON - boardWidth - gap * 2
+        if (sideWidth < minSideWidth) return false
+        val players = (nameHeight + handHeight(sideWidth, cell)) * 2
+        return players + 24.dp + gap * 2 <= maxHeight
+    }
+    // 一番大きく入るマスの幅を 0.5dp 刻みで探す
+    fun largest(fits: (Dp) -> Boolean): Dp {
+        var c = ((maxWidth - boardExtraWidth) / 9).coerceAtLeast(0.dp)
+        while (c > 8.dp && !fits(c)) c -= 0.5.dp
+        return c
+    }
+    val stackCell = largest(::stackFits)
+    val sideCell = largest(::sideFits)
+    return if (sideCell > stackCell) MaxLayout(sideCell, true) else MaxLayout(stackCell, false)
+}
+
+// 最大化したときの前の手・次の手のボタン（長押しで連続）。押しやすいよう高さ 56dp の横長にする
 @Composable
-private fun NavButton(icon: androidx.compose.ui.graphics.vector.ImageVector, description: String, enabled: Boolean, onClick: () -> Unit) {
+private fun MaxNavButton(icon: androidx.compose.ui.graphics.vector.ImageVector, description: String, enabled: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val container = MaterialTheme.colorScheme.secondaryContainer
+    val content = MaterialTheme.colorScheme.onSecondaryContainer
     Box(
-        modifier = Modifier
-            .size(40.dp)
+        modifier = modifier
+            .height(56.dp)
             .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.secondaryContainer)
+            .background(if (enabled) container else container.copy(alpha = 0.4f))
             .repeatingClickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Icon(icon, contentDescription = description, tint = MaterialTheme.colorScheme.onSecondaryContainer, modifier = Modifier.size(20.dp))
+        Icon(icon, contentDescription = description, tint = if (enabled) content else content.copy(alpha = 0.38f), modifier = Modifier.size(28.dp))
+    }
+}
+
+// 最大化を元に戻すボタン。前後の手のボタンと同じ高さで、文字も添えて押しやすくする
+@Composable
+private fun RestoreButton(modifier: Modifier = Modifier, iconOnly: Boolean = false, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier = modifier.height(56.dp)
+    ) {
+        if (iconOnly) Box(contentAlignment = Alignment.Center) {
+            Icon(Icons.Filled.FullscreenExit, contentDescription = stringResource(R.string.restore_board), modifier = Modifier.size(28.dp))
+        } else Row(
+            modifier = Modifier.padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Filled.FullscreenExit, contentDescription = null, modifier = Modifier.size(26.dp))
+            Text(stringResource(R.string.restore_board), style = MaterialTheme.typography.titleSmall, maxLines = 1)
+        }
     }
 }
 

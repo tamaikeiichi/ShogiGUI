@@ -28,6 +28,7 @@
     <string name="action_analyze_all">この局面から全て解析</string>
     <string name="maximize_board">盤を最大化</string>
     <string name="restore_board">元に戻す</string>
+    <string name="menu_restore_board">最大化を元に戻す</string>
     <string name="action_main_line">本譜</string>
 
     <!-- 設定ダイアログ -->
