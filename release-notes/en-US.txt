@@ -1,3 +1,3 @@
-- KIF files that start from a board diagram (such as Shogi Wars Sprint games) now load correctly
+- KIF files that start from a mid-game position (such as Shogi Wars Sprint games) now load correctly
 - The winner is now judged correctly in KIF files where White moves first (handicap games and positions with White to move)
 - In the game tree, a fling now stops at the top or bottom edge, and releasing while the tree is stretched springs it back right away
