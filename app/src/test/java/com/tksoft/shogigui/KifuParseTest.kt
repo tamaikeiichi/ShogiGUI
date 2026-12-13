@@ -77,4 +77,52 @@ class KifuParseTest {
         parseCsa(csa, root, {})
         assertEquals(2, root.board.size)
     }
+
+    @Test
+    fun kifBoardDiagramSetsStartPosition() {
+        val kif = """
+            手合割：平手
+            初期局面：スプリント
+            後手の持駒：歩二 香
+              ９ ８ ７ ６ ５ ４ ３ ２ １
+            +---------------------------+
+            | ・v飛 ・ ・ ・ ・ ・v桂v香|一
+            | ・ ・v玉 ・v金v歩v銀v金 ・|二
+            | ・ ・v桂v銀 ・ ・v歩v歩 ・|三
+            | ・ ・v歩 ・v歩 歩 ・ ・v歩|四
+            |v香 ・ ・ 歩 ・ 銀 角 桂 ・|五
+            | ・ ・ 歩 銀 歩 ・ ・ 歩 歩|六
+            |v馬 歩 桂 飛 ・ ・ 歩 ・ 香|七
+            | ・ ・ 金 玉 金 ・ ・ ・ ・|八
+            |vと ・ ・ ・ ・ ・ ・ ・ ・|九
+            +---------------------------+
+            先手の持駒：歩
+            先手番
+            手数----指手---------消費時間--
+            1 ６四歩(65)   ( 0:38/00:00:38)
+            2 ６四銀(63)   ( 0:03/00:00:03)
+            3 ６五桂(77)   ( 0:11/00:00:49)
+            4 ６五桂(73)   ( 0:04/00:00:07)
+            5 ６五銀(66)   ( 0:02/00:00:51)
+            6 ６三金(52)   ( 0:13/00:00:20)
+            7 ９三歩打   ( 0:25/00:01:16)
+            31 投了
+        """.trimIndent()
+        val root = freshRoot()
+        val leaf = parseKif(kif, root, {})!!
+        assertEquals(Piece(PieceType.BISHOP, Player.GOTE, true), root.board[sq(9, 7)])
+        assertEquals(Piece(PieceType.KING, Player.SENTE), root.board[sq(6, 8)])
+        assertEquals(mapOf(PieceType.PAWN to 2, PieceType.LANCE to 1), root.goteHand)
+        assertEquals(mapOf(PieceType.PAWN to 1), root.senteHand)
+        assertEquals(Player.SENTE, root.currentPlayer)
+        assertEquals(7, leaf.moveCount)
+        assertEquals(Piece(PieceType.PAWN, Player.SENTE), leaf.board[sq(9, 3)])
+        assertEquals("後手勝ち（投了）", extractGameResult(kif))
+    }
+
+    @Test
+    fun kifHandicapResultCountsGoteAsFirstMover() {
+        val kif = "手合割：二枚落ち\n手数----指手---------消費時間--\n   1 ６二銀(71)\n   2 投了\n"
+        assertEquals("後手勝ち（投了）", extractGameResult(kif))
+    }
 }

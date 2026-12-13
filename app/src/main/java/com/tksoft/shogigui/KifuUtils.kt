@@ -781,6 +781,7 @@ private val kifEndLineRegex =
 
 fun extractGameResult(text: String): String? {
     var lastTurn: Char? = null
+    val goteFirst = kifGoteMovesFirst(text)
     for (line in text.lines()) {
         val t = line.trim()
         // CSA は1行にカンマ区切りで複数の手を書けるので、行の最後の手で判定する
@@ -793,10 +794,10 @@ fun extractGameResult(text: String): String? {
         }
         val kifMatch = Regex("""まで\d+手で(先手|後手)の勝ち""").find(t)
         if (kifMatch != null) return "${kifMatch.groupValues[1]}勝ち"
-        // KIF の終局行（例: "109 投了   ( 0:03/00:04:42)"）。手数が奇数なら先手の手番での終局。
+        // KIF の終局行（例: "109 投了   ( 0:03/00:04:42)"）。手数が奇数なら先手の手番での終局（駒落ち・後手番の局面図からは逆）。
         // 「まで〜の勝ち」行が無い棋譜（将棋ウォーズ等）でも勝敗を取れるようにする
         kifEndLineRegex.find(t)?.let { m ->
-            val moverIsSente = m.groupValues[1].toInt() % 2 == 1
+            val moverIsSente = (m.groupValues[1].toInt() % 2 == 1) != goteFirst
             val mover = if (moverIsSente) "先手" else "後手"
             val other = if (moverIsSente) "後手" else "先手"
             when (m.groupValues[2]) {
@@ -884,6 +885,100 @@ private fun kifHandicapRemovedSquares(name: String): List<Pair<Int, Int>>? {
     }
 }
 
+private fun kanjiNumber(s: String): Int? {
+    if (s.isEmpty()) return 1
+    s.toIntOrNull()?.let { return it }
+    val digits = "一二三四五六七八九"
+    var n = 0; var cur = 0
+    for (c in s) {
+        when {
+            c == '十' -> { n += if (cur == 0) 10 else cur * 10; cur = 0 }
+            digits.indexOf(c) >= 0 -> cur = digits.indexOf(c) + 1
+            else -> return null
+        }
+    }
+    return n + cur
+}
+
+private fun bodPieceOf(c: Char): Pair<PieceType, Boolean>? = when (c) {
+    '玉', '王' -> PieceType.KING to false
+    '飛' -> PieceType.ROOK to false; '龍', '竜' -> PieceType.ROOK to true
+    '角' -> PieceType.BISHOP to false; '馬' -> PieceType.BISHOP to true
+    '金' -> PieceType.GOLD to false
+    '銀' -> PieceType.SILVER to false; '全' -> PieceType.SILVER to true
+    '桂' -> PieceType.KNIGHT to false; '圭' -> PieceType.KNIGHT to true
+    '香' -> PieceType.LANCE to false; '杏' -> PieceType.LANCE to true
+    '歩' -> PieceType.PAWN to false; 'と' -> PieceType.PAWN to true
+    else -> null
+}
+
+// KIF の持駒行の値（例: "歩二　香"、"なし"）を解析する
+private fun parseBodHand(value: String): Map<PieceType, Int> {
+    val hand = mutableMapOf<PieceType, Int>()
+    value.split(Regex("[\\s　]+")).filter { it.isNotEmpty() }.forEach { token ->
+        val (type, promoted) = bodPieceOf(token[0]) ?: return@forEach
+        if (promoted || type == PieceType.KING) return@forEach
+        val count = kanjiNumber(token.substring(1)) ?: return@forEach
+        if (count > 0) hand[type] = (hand[type] ?: 0) + count
+    }
+    return hand
+}
+
+// KIF の局面図（BOD 形式: "| ・v飛 ・ …|一" の9行と持駒行、手番行）を読む。局面図が無ければ null
+private data class BodPosition(
+    val board: Map<Pair<Int, Int>, Piece>,
+    val senteHand: Map<PieceType, Int>,
+    val goteHand: Map<PieceType, Int>,
+    val turn: Player
+)
+
+private fun parseKifBod(text: String): BodPosition? {
+    val board = mutableMapOf<Pair<Int, Int>, Piece>()
+    var senteHand: Map<PieceType, Int> = emptyMap()
+    var goteHand: Map<PieceType, Int> = emptyMap()
+    var turn = Player.SENTE
+    var rows = 0
+    val handRegex = Regex("""^(先手|後手|下手|上手)の持駒[：:](.*)$""")
+    for (line in text.lines()) {
+        val t = line.trim()
+        if (t.startsWith("手数") || Regex("""^\d+\s""").containsMatchIn(t)) break  // 指し手セクション開始
+        handRegex.find(t)?.let { m ->
+            val hand = parseBodHand(m.groupValues[2])
+            if (m.groupValues[1] == "先手" || m.groupValues[1] == "下手") senteHand = hand else goteHand = hand
+        }
+        when (t) {
+            "先手番", "下手番" -> turn = Player.SENTE
+            "後手番", "上手番" -> turn = Player.GOTE
+        }
+        if (t.startsWith("|") && t.lastIndexOf('|') > 0 && rows < 9) {
+            val body = t.substring(1, t.lastIndexOf('|'))
+            if (body.length < 18) continue
+            for (col in 0 until 9) {
+                val mark = body[col * 2]; val pc = body[col * 2 + 1]
+                val (type, promoted) = bodPieceOf(pc) ?: continue
+                board[Pair(rows, col)] = Piece(type, if (mark == 'v' || mark == 'V') Player.GOTE else Player.SENTE, promoted)
+            }
+            rows++
+        }
+    }
+    if (rows != 9) return null
+    return BodPosition(board, senteHand, goteHand, turn)
+}
+
+// KIF で1手目を後手が指すか（駒落ち、または局面図が「後手番」）。手数の偶奇から手番を判定するのに使う
+private fun kifGoteMovesFirst(text: String): Boolean {
+    for (line in text.lines()) {
+        val t = line.trim()
+        if (t.startsWith("手数") || Regex("""^\d+\s""").containsMatchIn(t)) break
+        if (t == "後手番" || t == "上手番") return true
+        if (t == "先手番" || t == "下手番") return false
+        Regex("""^手合割[：:]\s*(\S+)""").find(t)?.let { m ->
+            if (kifHandicapRemovedSquares(m.groupValues[1]) != null) return true
+        }
+    }
+    return false
+}
+
 fun parseKif(text: String, root: KifuNode, onSaveRequested: (KifuNode) -> Unit): KifuNode? {
     var tempNode = root; var lastToPos: Pair<Int, Int>? = null
 
@@ -891,7 +986,8 @@ fun parseKif(text: String, root: KifuNode, onSaveRequested: (KifuNode) -> Unit):
     var initialMs: Long? = null
     for (line in text.lines()) {
         val t = line.trim()
-        if (t.isNotEmpty() && t[0].isDigit()) break  // 指し手セクション開始
+        // 指し手セクション開始（局面図の筋番号 "９ ８ ７…" は全角なので半角数字だけで判定する）
+        if (t.isNotEmpty() && t[0] in '0'..'9') break
         Regex("""持ち時間[：:][各両]?(\d+)分""").find(t)?.let { m ->
             initialMs = m.groupValues[1].toLong() * 60000L
         }
@@ -905,6 +1001,11 @@ fun parseKif(text: String, root: KifuNode, onSaveRequested: (KifuNode) -> Unit):
                 root.currentPlayer = Player.GOTE
             }
         }
+    }
+    // 局面図があれば開始局面をその局面にする（手合割より優先）
+    parseKifBod(text)?.let { pos ->
+        root.board = pos.board; root.senteHand = pos.senteHand; root.goteHand = pos.goteHand
+        root.currentPlayer = pos.turn
     }
     // 0手目に初期持ち時間をセット（持ち時間不明なら消費0として -1L）
     root.senteRemainingMs = initialMs ?: -1L
