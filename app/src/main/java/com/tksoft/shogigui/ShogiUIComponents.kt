@@ -389,6 +389,8 @@ private fun KifuTreeView(
     // 上端・下端を越えて引っ張った量 (下へ引くと正)。グラフを端から伸ばして、それ以上スクロールできないことを示す。
     // Android 標準の伸びる表示 (overscroll) はこの低いグラフでは目立たないので、自前で強めに伸ばす
     var pullPx by remember(root) { mutableFloatStateOf(0f) }
+    // 指を離したあとの慣性スクロール中か。慣性では端を越えて伸ばさず、端に着いたらそこで止める
+    var flinging by remember { mutableStateOf(false) }
     val scrollState = androidx.compose.foundation.gestures.rememberScrollableState { delta ->
         if (!initialized) return@rememberScrollableState 0f
         var d = delta
@@ -402,9 +404,21 @@ private fun KifuTreeView(
         offsetY += d
         clampOffsets()
         val rest = d - (offsetY - before)
+        if (flinging) return@rememberScrollableState delta - rest
         val maxPull = viewSize.height * maxStretch / stretchPerPull
         pullPx = (pullPx + rest).coerceIn(-maxPull, maxPull)
         delta
+    }
+    // 伸びているときに指を離したら慣性スクロールをせず、すぐに伸びを戻し始める
+    val defaultFling = androidx.compose.foundation.gestures.ScrollableDefaults.flingBehavior()
+    val flingBehavior = remember(defaultFling) {
+        object : androidx.compose.foundation.gestures.FlingBehavior {
+            override suspend fun androidx.compose.foundation.gestures.ScrollScope.performFling(initialVelocity: Float): Float {
+                if (pullPx != 0f) return 0f
+                flinging = true
+                try { return with(defaultFling) { performFling(initialVelocity) } } finally { flinging = false }
+            }
+        }
     }
     // 指を離して (はじいた場合は止まって) スクロールが終わったら、伸びを滑らかに戻す
     LaunchedEffect(scrollState.isScrollInProgress) {
@@ -437,7 +451,7 @@ private fun KifuTreeView(
             .background(containerColor)
             .onSizeChanged { viewSize = it }
             // 1本指のドラッグで上下スクロール（2本指はセクション側のピンチが消費するので来ない）
-            .scrollable(scrollState, androidx.compose.foundation.gestures.Orientation.Vertical, overscrollEffect = null)
+            .scrollable(scrollState, androidx.compose.foundation.gestures.Orientation.Vertical, overscrollEffect = null, flingBehavior = flingBehavior)
             .pointerInput(root) {
                 detectTapGestures { pos ->
                     if (!initialized) return@detectTapGestures
