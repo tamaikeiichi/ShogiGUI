@@ -941,7 +941,7 @@ private fun parseKifBod(text: String): BodPosition? {
     val handRegex = Regex("""^(先手|後手|下手|上手)の持駒[：:](.*)$""")
     for (line in text.lines()) {
         val t = line.trim()
-        if (t.startsWith("手数") || Regex("""^\d+\s""").containsMatchIn(t)) break  // 指し手セクション開始
+        if (t.startsWith("手数") || Regex("""^[0-9]+\s""").containsMatchIn(t)) break  // 指し手セクション開始（Android の \d は全角数字にも一致するので [0-9] で判定する）
         handRegex.find(t)?.let { m ->
             val hand = parseBodHand(m.groupValues[2])
             if (m.groupValues[1] == "先手" || m.groupValues[1] == "下手") senteHand = hand else goteHand = hand
@@ -969,7 +969,7 @@ private fun parseKifBod(text: String): BodPosition? {
 private fun kifGoteMovesFirst(text: String): Boolean {
     for (line in text.lines()) {
         val t = line.trim()
-        if (t.startsWith("手数") || Regex("""^\d+\s""").containsMatchIn(t)) break
+        if (t.startsWith("手数") || Regex("""^[0-9]+\s""").containsMatchIn(t)) break
         if (t == "後手番" || t == "上手番") return true
         if (t == "先手番" || t == "下手番") return false
         Regex("""^手合割[：:]\s*(\S+)""").find(t)?.let { m ->
@@ -1013,7 +1013,7 @@ fun parseKif(text: String, root: KifuNode, onSaveRequested: (KifuNode) -> Unit):
     var senteConsumedMs = 0L
     var goteConsumedMs = 0L
 
-    val moveLineRegex = Regex("""^\d+\s+(.+?)(?:\s*\(\s*\d+:\d+\s*/\s*(\d+):(\d+):(\d+)\s*\))?\s*$""")
+    val moveLineRegex = Regex("""^[0-9]+\s+(.+?)(?:\s*\(\s*\d+:\d+\s*/\s*(\d+):(\d+):(\d+)\s*\))?\s*$""")
     val variationRegex = Regex("""^変化[：:]\s*(\d+)手""")
     // 本譜の最後の局面（変化の手順を読む前に記録しておく）
     var mainLineEnd: KifuNode? = null
