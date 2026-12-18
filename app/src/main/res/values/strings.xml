@@ -114,4 +114,17 @@
     <string name="history_deleted_toast">It will be permanently deleted in 24 hours</string>
     <string name="kifu_saved_toast">Game record saved</string>
     <string name="exported_to_clipboard_toast">Exported to clipboard</string>
+    <string name="menu_edit_position">Edit position</string>
+    <string name="menu_edit_position_end">Finish editing</string>
+    <string name="edit_title">Edit position</string>
+    <string name="edit_promote">Promote</string>
+    <string name="edit_unpromote">Unpromote</string>
+    <string name="edit_reverse">Reverse</string>
+    <string name="edit_trash">Trash</string>
+    <string name="edit_trash_restore">Restore a discarded piece</string>
+    <string name="edit_sente_turn">▲ Black</string>
+    <string name="edit_gote_turn">△ White</string>
+    <string name="edit_initial">Initial</string>
+    <string name="edit_clear">Clear</string>
+    <string name="edit_done">Done</string>
 </resources>

@@ -219,10 +219,13 @@ class MainActivity : ComponentActivity() {
                     path
                 }
 
-                val boardState = currentNode.board
-                val senteHand = currentNode.senteHand
-                val goteHand = currentNode.goteHand
-                val currentPlayer = currentNode.currentPlayer
+                // 局面編集中なら編集中の局面（null なら通常の表示）。編集中はルールに関係なく駒を動かせる
+                var editState by remember { mutableStateOf<PositionEditState?>(null) }
+                val editing = editState
+                val boardState = editing?.board ?: currentNode.board
+                val senteHand = editing?.senteHand ?: currentNode.senteHand
+                val goteHand = editing?.goteHand ?: currentNode.goteHand
+                val currentPlayer = editing?.turn ?: currentNode.currentPlayer
 
                 var isBoardFlipped by remember { mutableStateOf(false) }
                 var isAutoAnalysis by remember { mutableStateOf(false) }
@@ -618,6 +621,37 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                // 盤を最大化しているか (どのレイアウトでも、盤・対局者・前後の手のボタン・メニューだけを置く)
+                var maximized by rememberSaveable { mutableStateOf(false) }
+                // 局面編集を始める。解析・対局を止め、今の局面から編集する
+                val startEditing = {
+                    engine.sendCommand("stop")
+                    isAnalysisMode = false; isAutoAnalysis = false; humanPlayer = null
+                    pvList.clear(); pvUsiList.clear(); engineOutput = ""
+                    pinnedPvList = emptyMap(); pinnedPvUsiList = emptyMap(); pvBranchPath = null
+                    selectedSquare = null; selectedHandPiece = null
+                    maximized = false
+                    editState = PositionEditState(currentNode)
+                }
+                // 局面編集を終える。局面を変えていたら、その局面から始まる新しい棋譜にする
+                val finishEditing = {
+                    val st = editState
+                    editState = null
+                    if (st != null && st.isChanged) {
+                        val root = st.toRootNode()
+                        senteName = senteColorName; goteName = goteColorName; gameResult = ""
+                        historyId = null; gameDate = null
+                        analysisHistory.clear(); analysisUsiHistory.clear()
+                        prefs.edit()
+                            .remove("sente_name").remove("gote_name").remove("game_result")
+                            .remove("game_date").remove("history_id")
+                            .apply()
+                        currentNode = root
+                        resetKey++
+                        saveKifu(root)
+                    }
+                }
+
                 // 他アプリの共有ボタンから受け取った棋譜テキストを読み込む
                 LaunchedEffect(sharedKifuText.value) {
                     val text = sharedKifuText.value ?: return@LaunchedEffect
@@ -702,7 +736,8 @@ class MainActivity : ComponentActivity() {
                 // カードの並びと番号は解析した局面（分岐の起点）の手番で決めたまま変えない
                 val cardNode = if (pinnedPvList.isNotEmpty()) pvBranchPath?.firstOrNull()?.parent ?: currentNode else currentNode
                 val cardUsiList: Map<Int, List<String>> = pinnedPvUsiList.ifEmpty { pvUsiList }
-                val pvCards: @Composable () -> Unit = {
+                val pvCards: @Composable () -> Unit = pvCards@{
+                    if (editing != null) return@pvCards
                     val actualNext = actualNextNode(cardNode)
                     pinnedPvList.ifEmpty { pvList.toMap() }.entries
                         .sortedByDescending { (_, pvText) -> extractScore(this@MainActivity, pvText, cardNode.currentPlayer) }
@@ -732,20 +767,22 @@ class MainActivity : ComponentActivity() {
                 val nameHeights = remember { mutableStateMapOf<Player, Int>() }
                 val playerSection: @Composable (Player, Boolean) -> Unit = { p, handOnTop ->
                     val isSente = p == Player.SENTE
-                    PlayerStatusSection(if (isSente) senteName else goteName, if (isSente) "▲" else "△", currentPlayer == p, if (isSente) senteHand else goteHand, selectedHandPiece, currentPlayer, isBoardFlipped, handOnTop = handOnTop, gameResult = gameResult, remainingMs = if (isSente) currentNode.senteRemainingMs else currentNode.goteRemainingMs, onNameClick = { editingPlayerMark = if (isSente) "▲" else "△" }, onPiecePositioned = onHandPiecePositioned, handCellWidth = handCellWidth, onNameHeight = { nameHeights[p] = it }) { if (isHumanTurn) { selectedHandPiece = it; selectedSquare = null } }
+                    PlayerStatusSection(if (isSente) senteName else goteName, if (isSente) "▲" else "△", currentPlayer == p, if (isSente) senteHand else goteHand, if (editing != null) editing.selectedHand else selectedHandPiece, currentPlayer, isBoardFlipped, handOnTop = handOnTop, gameResult = if (editing != null) "" else gameResult, remainingMs = if (editing != null) null else if (isSente) currentNode.senteRemainingMs else currentNode.goteRemainingMs, onNameClick = { editingPlayerMark = if (isSente) "▲" else "△" }, onPiecePositioned = onHandPiecePositioned, handCellWidth = handCellWidth, onNameHeight = { nameHeights[p] = it },
+                        onEditTap = editing?.let { e -> { pl, t -> e.onHandTap(pl, t) } }) { if (isHumanTurn) { selectedHandPiece = it; selectedSquare = null } }
                 }
                 val board: @Composable (Modifier) -> Unit = { boardModifier ->
-                    ShogiBoard(boardState, selectedSquare, { r, c ->
-                        if (isHumanTurn) handleSquareClick(r, c, boardState, currentPlayer, selectedSquare, selectedHandPiece, currentNode, saveKifu) { s, h, n, p ->
+                    ShogiBoard(boardState, if (editing != null) editing.selectedSquare else selectedSquare, { r, c ->
+                        if (editing != null) editing.onSquareTap(Pair(r, c))
+                        else if (isHumanTurn) handleSquareClick(r, c, boardState, currentPlayer, selectedSquare, selectedHandPiece, currentNode, saveKifu) { s, h, n, p ->
                             selectedSquare = s; selectedHandPiece = h
                             if (n != null) currentNode = n
                             if (p != null) promotionPendingBy = p
                         }
-                    }, isBoardFlipped, boardModifier, currentNode.lastFrom, currentNode.lastTo, currentNode.pvColorIndex, moveArrows, onBoardBoxPositioned)
+                    }, isBoardFlipped, boardModifier,
+                        if (editing != null) null else currentNode.lastFrom, if (editing != null) null else currentNode.lastTo,
+                        if (editing != null) 0 else currentNode.pvColorIndex, if (editing != null) emptyList() else moveArrows, onBoardBoxPositioned)
                 }
 
-                // 盤を最大化しているか (どのレイアウトでも、盤・対局者・前後の手のボタン・メニューだけを置く)
-                var maximized by rememberSaveable { mutableStateOf(false) }
                 // レイアウトは3種類:
                 //  portrait  … 縦長。上から対局者・盤・対局者・読み筋カード、形勢グラフとボタンは下部バー (スマホ、タブレットの縦向き)
                 //  square    … ほぼ正方形。盤の右の列に対局者と読み筋カード、形勢グラフとボタンは下部バー (Fold を開いたとき)
@@ -779,7 +816,8 @@ class MainActivity : ComponentActivity() {
                     val h = (windowSize.height - insets.getTop(this) - insets.getBottom(this)).toDp() - 16.dp
                     computeMaxLayout(w, h, nameHeight, boardExtraHeight()).cell * 9 + boardExtraWidth
                 }
-                val canMaximize = maxBoardWidth > normalBoardWidth * 1.05f
+                // 局面編集中は最大化しない（手番などを切り替える欄を出せないため）
+                val canMaximize = editing == null && maxBoardWidth > normalBoardWidth * 1.05f
                 // 画面の大きさが変わったら (回転・Fold の開閉) 最大化をやめる。最大化の意味があるかどうかも変わるため
                 var lastWindowSize by remember { mutableStateOf(windowSize) }
                 if (windowSize != lastWindowSize) { lastWindowSize = windowSize; maximized = false }
@@ -789,6 +827,7 @@ class MainActivity : ComponentActivity() {
 
                 // 形勢グラフ (樹形図) とボタンの行。下部バーか、横長の画面では右の列の下に置く
                 val controls: @Composable (Boolean) -> Unit = { grid ->
+                            if (editing != null) PositionEditPanel(editing) { finishEditing() } else
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1014,7 +1053,10 @@ class MainActivity : ComponentActivity() {
                             Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
                                 Column(modifier = Modifier.height(boardHeightForWidth(boardWidth, extraHeight)), verticalArrangement = Arrangement.SpaceBetween) {
                                     MenuButton(Modifier.padding(top = 4.dp)) { showMenu = true }
-                                    FlipButton { isBoardFlipped = !isBoardFlipped }
+                                    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                                        if (editing != null) TrashButton(editing)
+                                        FlipButton { isBoardFlipped = !isBoardFlipped }
+                                    }
                                 }
                                 board(Modifier.width(boardWidth))
                                 // 対局者・読み筋カード・対局者の列
@@ -1097,7 +1139,10 @@ class MainActivity : ComponentActivity() {
                                 board(Modifier.padding(horizontal = 6.dp, vertical = 8.dp).width(boardWidth).onGloballyPositioned { boardBounds = it.boundsInWindow() })
                                 Box(modifier = Modifier.fillMaxWidth()) {
                                     playerSection(botP, true)
-                                    FlipButton(Modifier.align(Alignment.TopStart).padding(start = 8.dp, top = 4.dp)) { isBoardFlipped = !isBoardFlipped }
+                                    Row(Modifier.align(Alignment.TopStart).padding(start = 8.dp, top = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        FlipButton { isBoardFlipped = !isBoardFlipped }
+                                        if (editing != null) TrashButton(editing)
+                                    }
                                 }
                                 Column(modifier = Modifier.padding(8.dp)) { pvCards() }
                                 // bottomBar に隠れる分をスクロールで見られるようにする
@@ -1123,6 +1168,9 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     scrollValue = { if (!showMaximized && !isWide) boardAreaScrollState.value else 0 }
                 )
+
+                // 局面編集: 駒の右隣りに出す成・不成・逆向きのポップアップ
+                editing?.let { EditPiecePopup(it, boardBoxCoords) }
 
                 // エンジン準備完了の通知 (約1秒)。クリック系の Modifier を付けないので
                 // タッチイベントは下の画面にそのまま届く
@@ -1160,7 +1208,15 @@ class MainActivity : ComponentActivity() {
                     androidx.activity.compose.BackHandler { showMenu = false }
                     FullScreenMenu(onClose = { showMenu = false }) {
                     val clipboard = LocalClipboardManager.current
-                    run {
+                    if (editing != null) {
+                        // 局面編集中は、編集の終了と盤の反転だけを出す
+                        MenuItem(Icons.Outlined.EditOff,
+                            text = { Text(stringResource(R.string.menu_edit_position_end)) },
+                            onClick = { finishEditing(); showMenu = false })
+                        MenuItem({ Icon(painterResource(R.drawable.rotate_right_24px), contentDescription = null) },
+                            text = { Text(stringResource(R.string.menu_flip_board)) },
+                            onClick = { isBoardFlipped = !isBoardFlipped; showMenu = false })
+                    } else run {
                             MenuItem(Icons.Outlined.RestartAlt,
                                 text = { Text(stringResource(R.string.menu_reset)) },
                                 onClick = {
@@ -1193,6 +1249,9 @@ class MainActivity : ComponentActivity() {
                                         .apply()
                                     showMenu = false
                                 })
+                            MenuItem(Icons.Outlined.Edit,
+                                text = { Text(stringResource(R.string.menu_edit_position)) },
+                                onClick = { startEditing(); showMenu = false })
                             MenuItem(Icons.AutoMirrored.Outlined.Backspace,
                                 text = { Text(stringResource(R.string.menu_delete_last_move)) },
                                 // 本譜・分岐の最後の手（次の手がない局面）を表示しているときだけ使える

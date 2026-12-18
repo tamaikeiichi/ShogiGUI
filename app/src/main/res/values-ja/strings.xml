@@ -114,4 +114,17 @@
     <string name="history_deleted_toast">24時間後に完全に削除されます</string>
     <string name="kifu_saved_toast">棋譜が保存されました</string>
     <string name="exported_to_clipboard_toast">クリップボードにエクスポートしました</string>
+    <string name="menu_edit_position">局面編集</string>
+    <string name="menu_edit_position_end">局面編集を終了</string>
+    <string name="edit_title">局面編集</string>
+    <string name="edit_promote">成</string>
+    <string name="edit_unpromote">不成</string>
+    <string name="edit_reverse">逆向き</string>
+    <string name="edit_trash">ゴミ箱</string>
+    <string name="edit_trash_restore">捨てた駒を戻す</string>
+    <string name="edit_sente_turn">▲先手番</string>
+    <string name="edit_gote_turn">△後手番</string>
+    <string name="edit_initial">平手</string>
+    <string name="edit_clear">盤を空に</string>
+    <string name="edit_done">完了</string>
 </resources>

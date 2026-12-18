@@ -602,6 +602,8 @@ fun HandView(
     onPiecePositioned: (PieceType, LayoutCoordinates) -> Unit = { _, _ -> },
     // 盤の1マスの幅。指定すると持ち駒を盤の駒と同じ大きさ (タップする範囲もマスと同じ) にする
     cellWidth: Dp = Dp.Unspecified,
+    // 局面編集中に駒台の空いた所をタップしたとき（選んだ駒をこの駒台へ移す）。null ならタップを受けない
+    onAreaClick: (() -> Unit)? = null,
 ) {
     val rotation = if ((player == Player.GOTE) != isFlipped) 180f else 0f
     val cellSized = cellWidth.isSpecified
@@ -613,6 +615,7 @@ fun HandView(
     FlowRow(
         modifier = modifier
             .fillMaxWidth()
+            .then(if (onAreaClick != null) Modifier.clickable(interactionSource = null, indication = null) { onAreaClick() } else Modifier)
             .padding(4.dp)
             .rotate(rotation)
             // 持ち駒が無いときも行の高さを変えない（高さが変わると盤の位置がずれる）

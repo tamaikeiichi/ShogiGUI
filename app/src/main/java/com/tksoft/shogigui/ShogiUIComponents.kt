@@ -147,6 +147,8 @@ fun PlayerStatusSection(
     handCellWidth: androidx.compose.ui.unit.Dp = androidx.compose.ui.unit.Dp.Unspecified,
     // 名前の行 (持ち駒を除く) の高さを通知する。盤の大きさを決めるのに使う
     onNameHeight: (Int) -> Unit = {},
+    // 局面編集中は手番に関係なく持ち駒を選べ、駒台の空いた所のタップも受ける（駒の種類は null）
+    onEditTap: ((Player, PieceType?) -> Unit)? = null,
     onSelected: (Pair<Player, PieceType>?) -> Unit
 ) {
     val player = if (mark == "▲") Player.SENTE else Player.GOTE
@@ -155,7 +157,8 @@ fun PlayerStatusSection(
             hand = hand,
             player = player,
             selectedPieceType = selectedHandPiece?.takeIf { it.first == player }?.second,
-            onPieceClick = { type -> if (isActive) onSelected(Pair(player, type)) },
+            onPieceClick = { type -> if (onEditTap != null) onEditTap(player, type) else if (isActive) onSelected(Pair(player, type)) },
+            onAreaClick = onEditTap?.let { { it(player, null) } },
             isFlipped = isFlipped,
             onPiecePositioned = { type, coords -> onPiecePositioned(player, type, coords) },
             cellWidth = handCellWidth
