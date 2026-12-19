@@ -141,6 +141,41 @@ def draw_piece(img, cx, cy, kind, gote, st):
     img.alpha_composite(layer, (int(cx - c + random.uniform(-2, 2)), int(cy - c + random.uniform(-2, 2))))
 
 
+def photo_effects(img):
+    """写真らしさ: 斜めから撮ったゆがみ・明るさのむら・影・色かぶり"""
+    w, h = img.size
+    # 四隅を少しずつ動かす射影変換 (盤を斜めから撮ったときのゆがみ。マスごとに見ると小さな台形)
+    k = 0.06 * w
+    src = [(random.uniform(-k, k), random.uniform(-k, k)), (w + random.uniform(-k, k), random.uniform(-k, k)),
+           (w + random.uniform(-k, k), h + random.uniform(-k, k)), (random.uniform(-k, k), h + random.uniform(-k, k))]
+    coeffs = perspective_coeffs([(0, 0), (w, 0), (w, h), (0, h)], src)
+    img = img.transform((w, h), Image.PERSPECTIVE, coeffs, Image.BICUBIC, fillcolor=tuple(img.getpixel((w // 2, 2))))
+    a = np.asarray(img, dtype=np.float32)
+    # 明るさのむら (片側が暗い)
+    ang = random.uniform(0, 2 * math.pi)
+    yy, xx = np.mgrid[0:h, 0:w] / max(w, h)
+    grad = 1 + random.uniform(-0.35, 0.15) * ((xx - 0.5) * math.cos(ang) + (yy - 0.5) * math.sin(ang)) * 2
+    a = a * grad[..., None]
+    # 手やスマホの影
+    if random.random() < 0.3:
+        cx, cy, r = random.uniform(0, w), random.uniform(0, h), random.uniform(0.2, 0.8) * w
+        d = np.sqrt((xx * max(w, h) - cx) ** 2 + (yy * max(w, h) - cy) ** 2)
+        a = a * (1 - random.uniform(0.15, 0.45) * np.clip(1 - d / r, 0, 1))[..., None]
+    # 色かぶり (電球色・蛍光灯)
+    a = a * np.array([random.uniform(0.9, 1.1), 1.0, random.uniform(0.85, 1.1)])
+    return Image.fromarray(np.clip(a, 0, 255).astype(np.uint8))
+
+
+def perspective_coeffs(dst, src):
+    """PIL の PERSPECTIVE 変換の係数 (出力の dst の点が、入力の src の点から来る)"""
+    m = []
+    for (x, y), (u, v) in zip(dst, src):
+        m.append([x, y, 1, 0, 0, 0, -u * x, -u * y])
+        m.append([0, 0, 0, x, y, 1, -v * x, -v * y])
+    b = np.array([c for p in src for c in p], dtype=np.float64)
+    return np.linalg.solve(np.array(m, dtype=np.float64), b).tolist()
+
+
 def random_kind():
     # 盤上に多い駒ほど出やすくする (歩・と)。空きマスは別に出す
     return random.choices(KINDS, [2, 3, 3, 4, 4, 4, 4, 8, 3, 3, 2, 2, 2, 4])[0]
@@ -193,7 +228,10 @@ def sample(seed):
     ch = cw * random.uniform(0.9, 1.12)
     x0 = 1.5 * S - cw / 2 + random.uniform(-j, j)
     y0 = 1.5 * S - ch / 2 + random.uniform(-j, j)
-    crop = img.convert("RGB").crop((int(x0), int(y0), int(x0 + cw), int(y0 + ch)))
+    rgb = img.convert("RGB")
+    if random.random() < 0.4:
+        rgb = photo_effects(rgb)
+    crop = rgb.crop((int(x0), int(y0), int(x0 + cw), int(y0 + ch)))
 
     # 画質を落とす: 低い解像度・ぼけ・JPEG・明るさ
     small = random.choice([18, 24, 32, 40, 48, 64, 64, 96])

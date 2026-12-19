@@ -5,6 +5,7 @@ import android.graphics.PointF
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.magnifier
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -85,8 +86,18 @@ fun BoardImportScreen(
                 val frame = MaterialTheme.colorScheme.primary
                 val handle = MaterialTheme.colorScheme.primaryContainer
                 var dragging by remember { mutableStateOf(-1) }
+                // 角をつかんでいる間は、指で隠れる所を拡大鏡で指の上に大きく見せる
+                val loupeOffset = with(density) { 96.dp.toPx() }
                 Canvas(
-                    Modifier.fillMaxSize().pointerInput(bitmap, k) {
+                    Modifier.fillMaxSize()
+                        .magnifier(
+                            sourceCenter = { if (dragging >= 0) toScreen(corners[dragging]) else Offset.Unspecified },
+                            magnifierCenter = { if (dragging >= 0) toScreen(corners[dragging]) - Offset(0f, loupeOffset) else Offset.Unspecified },
+                            zoom = 2.5f,
+                            size = androidx.compose.ui.unit.DpSize(120.dp, 120.dp),
+                            cornerRadius = 60.dp,
+                        )
+                        .pointerInput(bitmap, k) {
                         detectDragGestures(
                             onDragStart = { start ->
                                 // 一番近い角をつかむ
@@ -117,9 +128,18 @@ fun BoardImportScreen(
                         drawLine(frame, lerp(c[0], c[1], t), lerp(c[3], c[2], t), w)
                     }
                     c.forEachIndexed { i, p ->
-                        val r = if (i == dragging) 16.dp.toPx() else 12.dp.toPx()
-                        drawCircle(handle, r, p)
-                        drawCircle(frame, r, p, style = Stroke(3.dp.toPx()))
+                        if (i == dragging) {
+                            // つかんでいる角は、拡大鏡で下が見えるよう中を抜いた輪と十字にする
+                            val r = 16.dp.toPx()
+                            drawCircle(frame, r, p, style = Stroke(2.dp.toPx()))
+                            val t = 1.dp.toPx()
+                            drawLine(frame, p - Offset(r, 0f), p + Offset(r, 0f), t)
+                            drawLine(frame, p - Offset(0f, r), p + Offset(0f, r), t)
+                        } else {
+                            val r = 12.dp.toPx()
+                            drawCircle(handle, r, p)
+                            drawCircle(frame, r, p, style = Stroke(3.dp.toPx()))
+                        }
                     }
                 }
             }
