@@ -269,15 +269,13 @@ private fun SpringPopupContent(content: @Composable () -> Unit) {
     ) { content() }
 }
 
-// 縦につながったボタンの形。端の側だけ大きく丸め、つながる側は小さく丸める。押すと角が締まり、選ばれると丸くなる
+// つながったボタンの形。グループの外側の角だけ大きく丸め、隣と接する角は小さく丸める。押すと角が締まり、選ばれると丸くなる
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
-private fun verticalConnectedShapes(top: Boolean, bottom: Boolean): ToggleButtonShapes {
+private fun connectedShapes(topStart: Boolean, topEnd: Boolean, bottomStart: Boolean, bottomEnd: Boolean): ToggleButtonShapes {
     val outer = 20.dp; val inner = 4.dp
+    fun r(o: Boolean) = if (o) outer else inner
     return ToggleButtonShapes(
-        shape = RoundedCornerShape(
-            topStart = if (top) outer else inner, topEnd = if (top) outer else inner,
-            bottomStart = if (bottom) outer else inner, bottomEnd = if (bottom) outer else inner
-        ),
+        shape = RoundedCornerShape(topStart = r(topStart), topEnd = r(topEnd), bottomStart = r(bottomStart), bottomEnd = r(bottomEnd)),
         pressedShape = RoundedCornerShape(8.dp),
         checkedShape = CircleShape
     )
@@ -308,30 +306,35 @@ fun EditPiecePopup(state: PositionEditState, boardCoords: LayoutCoordinates?) {
                 shadowElevation = 6.dp,
                 modifier = Modifier.padding(8.dp)
             ) {
-                // 縦につながったボタンのグループ。同じ幅にそろえる
+                // 上の段に成・不成を横に並べ、下の段に逆向きを置く。上下の段の幅をそろえる
                 Column(
                     modifier = Modifier.padding(6.dp).width(IntrinsicSize.Max),
                     verticalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)
                 ) {
                     val canPromote = piece.type.promotedLabel != null
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)
+                    ) {
                     ToggleButton(
                         checked = canPromote && piece.isPromoted,
                         onCheckedChange = { state.setPromoted(pos, true) },
                         enabled = canPromote,
-                        shapes = verticalConnectedShapes(top = true, bottom = false),
-                        modifier = Modifier.fillMaxWidth()
+                        shapes = connectedShapes(topStart = true, topEnd = false, bottomStart = false, bottomEnd = false),
+                        modifier = Modifier.weight(1f)
                     ) { Text(stringResource(R.string.edit_promote)) }
                     ToggleButton(
                         checked = canPromote && !piece.isPromoted,
                         onCheckedChange = { state.setPromoted(pos, false) },
                         enabled = canPromote,
-                        shapes = verticalConnectedShapes(top = false, bottom = false),
-                        modifier = Modifier.fillMaxWidth()
+                        shapes = connectedShapes(topStart = false, topEnd = true, bottomStart = false, bottomEnd = false),
+                        modifier = Modifier.weight(1f)
                     ) { Text(stringResource(R.string.edit_unpromote)) }
+                    }
                     ToggleButton(
                         checked = false,
                         onCheckedChange = { state.flipOwner(pos) },
-                        shapes = verticalConnectedShapes(top = false, bottom = true),
+                        shapes = connectedShapes(topStart = false, topEnd = false, bottomStart = true, bottomEnd = true),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(Icons.Outlined.SwapVert, contentDescription = null, modifier = Modifier.size(18.dp))
