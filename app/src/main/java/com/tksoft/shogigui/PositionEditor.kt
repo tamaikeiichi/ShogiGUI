@@ -620,17 +620,18 @@ fun EditFlyOverlay(
         val flights = motion.moves.mapNotNull { m ->
             val src = m.source?.let { sourceRect(it, m.piece) } ?: return@mapNotNull null
             val dst = squareRectInWindow(board, m.to)
-            // 出てくる駒は小さい所から、着くまでに大きくなる
+            // ゴミ箱から出てくる駒は、ゴミ箱の近く (飛ぶ道のりの初めの 2 割) で元の大きさに戻る
             val k = scaleAt(m.source)
-            Flight(src.center, dst.center, dst, m.piece, k + (1f - k) * t, 1f)
+            val grow = (t / NEAR_TRASH).coerceAtMost(1f)
+            Flight(src.center, dst.center, dst, m.piece, k + (1f - k) * grow, 1f)
         } + motion.exits.mapNotNull { e ->
             val start = e.from?.let { squareRectInWindow(board, it) } ?: e.source?.let { sourceRect(it, e.piece) } ?: return@mapNotNull null
             val end = sourceRect(e.dest, e.piece) ?: return@mapNotNull null
             val cell = squareRectInWindow(board, 0 to 0)
-            // 吸い込まれる駒は、終わりほど速く小さくなる
+            // ゴミ箱へ入る駒は、ゴミ箱の近く (道のりの終わりの 2 割) まで元の大きさのまま飛び、そこで吸い込まれる
             val k = scaleAt(e.dest)
-            val tt = t * t
-            Flight(start.center, end.center, cell, e.piece, 1f + (k - 1f) * tt, if (e.dest == MotionSource.Trash) 1f - 0.6f * tt else 1f, eased = tt)
+            val shrink = ((t - (1f - NEAR_TRASH)) / NEAR_TRASH).coerceIn(0f, 1f)
+            Flight(start.center, end.center, cell, e.piece, 1f + (k - 1f) * shrink, if (e.dest == MotionSource.Trash) 1f - 0.6f * shrink else 1f)
         }
         for (f in flights) {
             val p = if (f.eased != null) f.eased else t
@@ -656,3 +657,6 @@ fun EditFlyOverlay(
 }
 
 private class Flight(val start: Offset, val end: Offset, val cell: Rect, val piece: Piece, val scale: Float, val alpha: Float, val eased: Float? = null)
+
+// ゴミ箱への出し入れで駒の大きさが変わるのは、ゴミ箱の近くのこの割合の道のりだけ
+private const val NEAR_TRASH = 0.2f
