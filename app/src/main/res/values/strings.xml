@@ -125,6 +125,6 @@
     <string name="edit_sente_turn">▲ Black</string>
     <string name="edit_gote_turn">△ White</string>
     <string name="edit_initial">Initial</string>
-    <string name="edit_clear">Clear</string>
+    <string name="edit_undo">Undo</string>
     <string name="edit_done">Done</string>
 </resources>

@@ -14,6 +14,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -26,10 +27,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material3.Badge
@@ -43,6 +45,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonShapes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -91,6 +94,33 @@ class PositionEditState(start: KifuNode) {
     var popupSquare by mutableStateOf<Pair<Int, Int>?>(null)
     private val startSfen = sfen()
 
+    // 元に戻すための、編集前の局面の履歴。上限なしで、最初の局面までいくらでも戻せる
+    private data class Snapshot(
+        val board: Map<Pair<Int, Int>, Piece>, val senteHand: Map<PieceType, Int>,
+        val goteHand: Map<PieceType, Int>, val turn: Player, val trash: List<Piece>
+    )
+    private val undoStack = mutableStateListOf<Snapshot>()
+    val canUndo get() = undoStack.isNotEmpty()
+    private fun snapshot() = Snapshot(board, senteHand, goteHand, turn, trash.toList())
+
+    // 局面を変える操作をまとめる。何か変わったときだけ、変わる前の局面を履歴に積む
+    private inline fun <T> recording(block: () -> T): T {
+        val before = snapshot()
+        val result = block()
+        if (snapshot() != before) undoStack.add(before)
+        return result
+    }
+
+    // 1つ前の局面に戻す
+    fun undo() {
+        val s = undoStack.removeLastOrNull() ?: return
+        board = s.board; senteHand = s.senteHand; goteHand = s.goteHand; turn = s.turn
+        trash.clear(); trash.addAll(s.trash)
+        selection = null; popupSquare = null
+    }
+
+    fun changeTurn(p: Player) = recording { turn = p }
+
     fun sfen() = boardToSfen(board, turn, senteHand, goteHand)
     val isChanged get() = sfen() != startSfen
 
@@ -115,14 +145,14 @@ class PositionEditState(start: KifuNode) {
 
     // マスをタップした。選んだ駒を空いたマスに置くと、そのマスに成・不成・逆向きのポップアップを出す。
     // 選んでいる駒をもう一度タップしてもポップアップを出す。駒のあるマスをタップするとその駒を選ぶ
-    fun onSquareTap(pos: Pair<Int, Int>) {
+    fun onSquareTap(pos: Pair<Int, Int>) = recording {
         popupSquare = null
         val sel = selection
         val occupant = board[pos]
         if (sel is EditSelection.Square && sel.pos == pos) {
-            selection = null; popupSquare = pos; return
+            selection = null; popupSquare = pos; return@recording
         }
-        if (occupant != null) { selection = EditSelection.Square(pos); return }
+        if (occupant != null) { selection = EditSelection.Square(pos); return@recording }
         when (sel) {
             null -> {}
             is EditSelection.Square -> board[sel.pos]?.let { p ->
@@ -140,7 +170,7 @@ class PositionEditState(start: KifuNode) {
 
     // 駒台をタップした (type は持ち駒の駒、駒台の空いた所なら null)。選んでいる駒をその駒台へ移す。
     // 何も選んでいなければ、その持ち駒を選ぶ。玉は持ち駒にできない
-    fun onHandTap(player: Player, type: PieceType?) {
+    fun onHandTap(player: Player, type: PieceType?) = recording {
         popupSquare = null
         when (val sel = selection) {
             null -> if (type != null) selection = EditSelection.Hand(player, type)
@@ -165,41 +195,33 @@ class PositionEditState(start: KifuNode) {
     }
 
     // ゴミ箱をタップした。選んでいる駒を捨てる。何も選んでいなければ true を返す（捨てた駒の一覧を開く）
-    fun onTrashTap(): Boolean {
+    fun onTrashTap(): Boolean = recording {
         popupSquare = null
         when (val sel = selection) {
-            null -> return trash.isNotEmpty()
+            null -> return@recording trash.isNotEmpty()
             is EditSelection.Square -> board[sel.pos]?.let { trash.add(it); board = board - sel.pos }
             is EditSelection.Hand -> if (takeFromHand(sel.player, sel.type)) trash.add(Piece(sel.type, sel.player))
             is EditSelection.Trash -> {}
         }
         selection = null
-        return false
+        false
     }
 
-    fun setPromoted(pos: Pair<Int, Int>, promoted: Boolean) {
-        val p = board[pos] ?: return
+    fun setPromoted(pos: Pair<Int, Int>, promoted: Boolean) = recording {
+        val p = board[pos] ?: return@recording
         if (p.type.promotedLabel != null) board = board + (pos to p.copy(isPromoted = promoted))
     }
 
-    fun flipOwner(pos: Pair<Int, Int>) {
-        val p = board[pos] ?: return
+    fun flipOwner(pos: Pair<Int, Int>) = recording {
+        val p = board[pos] ?: return@recording
+        if (p.type == PieceType.KING) return@recording
         board = board + (pos to p.copy(owner = if (p.owner == Player.SENTE) Player.GOTE else Player.SENTE))
     }
 
     // 平手の初期配置に戻す
-    fun resetToInitial() {
+    fun resetToInitial() = recording {
         board = createInitialBoard(); senteHand = emptyMap(); goteHand = emptyMap()
         trash.clear(); turn = Player.SENTE; selection = null; popupSquare = null
-    }
-
-    // 盤上と駒台の駒をすべてゴミ箱へ入れる（そこから並べていく）
-    fun clearAll() {
-        board.values.forEach { trash.add(it) }
-        senteHand.forEach { (t, n) -> repeat(n) { trash.add(Piece(t, Player.SENTE)) } }
-        goteHand.forEach { (t, n) -> repeat(n) { trash.add(Piece(t, Player.GOTE)) } }
-        board = emptyMap(); senteHand = emptyMap(); goteHand = emptyMap()
-        selection = null; popupSquare = null
     }
 
     fun toRootNode(): KifuNode = KifuNode(board, senteHand, goteHand, turn)
@@ -247,49 +269,70 @@ private fun SpringPopupContent(content: @Composable () -> Unit) {
     ) { content() }
 }
 
-// 駒の右隣りに出す「成・不成・逆向き」のポップアップ。操作しても閉じず、外側をタップすると閉じる
+// 縦につながったボタンの形。端の側だけ大きく丸め、つながる側は小さく丸める。押すと角が締まり、選ばれると丸くなる
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+private fun verticalConnectedShapes(top: Boolean, bottom: Boolean): ToggleButtonShapes {
+    val outer = 20.dp; val inner = 4.dp
+    return ToggleButtonShapes(
+        shape = RoundedCornerShape(
+            topStart = if (top) outer else inner, topEnd = if (top) outer else inner,
+            bottomStart = if (bottom) outer else inner, bottomEnd = if (bottom) outer else inner
+        ),
+        pressedShape = RoundedCornerShape(8.dp),
+        checkedShape = CircleShape
+    )
+}
+
+// 駒の右隣りに出す「成・不成・逆向き」のポップアップ。操作しても閉じず、外側をタップすると閉じる (そのタップは盤にも届く)
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun EditPiecePopup(state: PositionEditState, boardCoords: LayoutCoordinates?) {
     val pos = state.popupSquare ?: return
     val piece = state.board[pos] ?: return
+    // 玉は成れず、各陣に1枚なので向きも変えられない。選べるものがないのでポップアップを出さない
+    if (piece.type == PieceType.KING) return
     val coords = boardCoords?.takeIf { it.isAttached } ?: return
     val rect = squareRectInWindow(coords, pos)
     val gap = with(LocalDensity.current) { 6.dp.roundToPx() }
     Popup(
         popupPositionProvider = remember(rect, gap) { BesideRectPositionProvider(rect, gap) },
         onDismissRequest = { state.popupSquare = null },
-        properties = PopupProperties(focusable = true)
+        // フォーカスを取らないので、外側のタップは下の盤や駒台にも届く。他の駒をタップすると、
+        // ワンタップでポップアップが閉じてその駒が選ばれる
+        properties = PopupProperties(focusable = false, dismissOnClickOutside = true)
     ) {
         SpringPopupContent {
             Surface(
-                shape = CircleShape,
+                shape = RoundedCornerShape(28.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 shadowElevation = 6.dp,
                 modifier = Modifier.padding(8.dp)
             ) {
-                Row(
-                    modifier = Modifier.padding(6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
-                    verticalAlignment = Alignment.CenterVertically
+                // 縦につながったボタンのグループ。同じ幅にそろえる
+                Column(
+                    modifier = Modifier.padding(6.dp).width(IntrinsicSize.Max),
+                    verticalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)
                 ) {
                     val canPromote = piece.type.promotedLabel != null
                     ToggleButton(
                         checked = canPromote && piece.isPromoted,
                         onCheckedChange = { state.setPromoted(pos, true) },
                         enabled = canPromote,
-                        shapes = ButtonGroupDefaults.connectedLeadingButtonShapes()
+                        shapes = verticalConnectedShapes(top = true, bottom = false),
+                        modifier = Modifier.fillMaxWidth()
                     ) { Text(stringResource(R.string.edit_promote)) }
                     ToggleButton(
                         checked = canPromote && !piece.isPromoted,
                         onCheckedChange = { state.setPromoted(pos, false) },
                         enabled = canPromote,
-                        shapes = ButtonGroupDefaults.connectedMiddleButtonShapes()
+                        shapes = verticalConnectedShapes(top = false, bottom = false),
+                        modifier = Modifier.fillMaxWidth()
                     ) { Text(stringResource(R.string.edit_unpromote)) }
                     ToggleButton(
                         checked = false,
                         onCheckedChange = { state.flipOwner(pos) },
-                        shapes = ButtonGroupDefaults.connectedTrailingButtonShapes()
+                        shapes = verticalConnectedShapes(top = false, bottom = true),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(Icons.Outlined.SwapVert, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
@@ -388,7 +431,7 @@ fun TrashButton(state: PositionEditState, modifier: Modifier = Modifier) {
     }
 }
 
-// 局面編集中に、形勢グラフとボタンの代わりに出す欄。手番の切り替え・平手に戻す・盤を空にする・完了
+// 局面編集中に、形勢グラフとボタンの代わりに出す欄。手番の切り替え・平手に戻す・元に戻す・完了
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun PositionEditPanel(state: PositionEditState, onDone: () -> Unit) {
@@ -402,12 +445,12 @@ fun PositionEditPanel(state: PositionEditState, onDone: () -> Unit) {
             Row(horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
                 ToggleButton(
                     checked = state.turn == Player.SENTE,
-                    onCheckedChange = { state.turn = Player.SENTE },
+                    onCheckedChange = { state.changeTurn(Player.SENTE) },
                     shapes = ButtonGroupDefaults.connectedLeadingButtonShapes()
                 ) { Text(stringResource(R.string.edit_sente_turn)) }
                 ToggleButton(
                     checked = state.turn == Player.GOTE,
-                    onCheckedChange = { state.turn = Player.GOTE },
+                    onCheckedChange = { state.changeTurn(Player.GOTE) },
                     shapes = ButtonGroupDefaults.connectedTrailingButtonShapes()
                 ) { Text(stringResource(R.string.edit_gote_turn)) }
             }
@@ -418,10 +461,11 @@ fun PositionEditPanel(state: PositionEditState, onDone: () -> Unit) {
                 Spacer(Modifier.width(4.dp))
                 Text(stringResource(R.string.edit_initial), maxLines = 1)
             }
-            FilledTonalButton(onClick = { state.clearAll() }, modifier = Modifier.weight(1f).height(48.dp), contentPadding = PaddingValues(horizontal = 10.dp)) {
-                Icon(Icons.Outlined.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
+            // 元に戻す。最初の局面まで何回でも戻せる
+            FilledTonalButton(onClick = { state.undo() }, enabled = state.canUndo, modifier = Modifier.weight(1f).height(48.dp), contentPadding = PaddingValues(horizontal = 10.dp)) {
+                Icon(Icons.AutoMirrored.Outlined.Undo, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(4.dp))
-                Text(stringResource(R.string.edit_clear), maxLines = 1)
+                Text(stringResource(R.string.edit_undo), maxLines = 1)
             }
             Button(onClick = onDone, modifier = Modifier.weight(1f).height(48.dp), contentPadding = PaddingValues(horizontal = 10.dp)) {
                 Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(18.dp))

@@ -1208,17 +1208,12 @@ class MainActivity : ComponentActivity() {
                     androidx.activity.compose.BackHandler { showMenu = false }
                     FullScreenMenu(onClose = { showMenu = false }) {
                     val clipboard = LocalClipboardManager.current
-                    if (editing != null) {
-                        // 局面編集中は、編集の終了と盤の反転だけを出す
-                        MenuItem(Icons.Outlined.EditOff,
-                            text = { Text(stringResource(R.string.menu_edit_position_end)) },
-                            onClick = { finishEditing(); showMenu = false })
-                        MenuItem({ Icon(painterResource(R.drawable.rotate_right_24px), contentDescription = null) },
-                            text = { Text(stringResource(R.string.menu_flip_board)) },
-                            onClick = { isBoardFlipped = !isBoardFlipped; showMenu = false })
-                    } else run {
+                    // 局面編集中も中身は同じにして、編集中に使えないものはグレーアウトする
+                    val notEditing = editing == null
+                    run {
                             MenuItem(Icons.Outlined.RestartAlt,
                                 text = { Text(stringResource(R.string.menu_reset)) },
+                                enabled = notEditing,
                                 onClick = {
                                     engine.sendCommand("stop")
                                     isAnalysisMode = false; isAutoAnalysis = false; humanPlayer = null
@@ -1249,13 +1244,14 @@ class MainActivity : ComponentActivity() {
                                         .apply()
                                     showMenu = false
                                 })
-                            MenuItem(Icons.Outlined.Edit,
-                                text = { Text(stringResource(R.string.menu_edit_position)) },
-                                onClick = { startEditing(); showMenu = false })
+                            // 局面編集の開始 / 終了
+                            MenuItem(if (notEditing) Icons.Outlined.Edit else Icons.Outlined.EditOff,
+                                text = { Text(stringResource(if (notEditing) R.string.menu_edit_position else R.string.menu_edit_position_end)) },
+                                onClick = { if (notEditing) startEditing() else finishEditing(); showMenu = false })
                             MenuItem(Icons.AutoMirrored.Outlined.Backspace,
                                 text = { Text(stringResource(R.string.menu_delete_last_move)) },
                                 // 本譜・分岐の最後の手（次の手がない局面）を表示しているときだけ使える
-                                enabled = currentNode.parent != null && currentNode.children.isEmpty(),
+                                enabled = notEditing && currentNode.parent != null && currentNode.children.isEmpty(),
                                 onClick = {
                                     val node = currentNode
                                     val parent = node.parent
@@ -1282,7 +1278,7 @@ class MainActivity : ComponentActivity() {
                             MenuItem(Icons.Outlined.ContentCut,
                                 text = { Text(stringResource(R.string.menu_delete_branches)) },
                                 // 分岐（読み筋を含む）上の局面を表示しているときだけ使える
-                                enabled = !isOnMainLine,
+                                enabled = notEditing && !isOnMainLine,
                                 onClick = {
                                     // 本譜（最初の非PV子の列）だけを残し、それ以外の子（分岐・読み筋）を削除する。
                                     // 本譜の各手の評価値はノードに残るので形勢グラフもそのまま
@@ -1317,7 +1313,7 @@ class MainActivity : ComponentActivity() {
                                 })
                             MenuItem(Icons.AutoMirrored.Outlined.Undo,
                                 text = { Text(stringResource(R.string.menu_undo_delete)) },
-                                enabled = deletions.isNotEmpty(),
+                                enabled = notEditing && deletions.isNotEmpty(),
                                 onClick = {
                                     // 最終手の削除も分岐の削除も、新しいものから1回分ずつ元に戻す
                                     val d = deletions.removeAt(deletions.lastIndex)
@@ -1345,9 +1341,11 @@ class MainActivity : ComponentActivity() {
                                 })
                             MenuItem(Icons.Outlined.FastForward,
                                 text = { Text(stringResource(R.string.menu_analyze_to_end)) },
+                                enabled = notEditing,
                                 onClick = { isAutoAnalysis = true; pinnedPvList = emptyMap(); pinnedPvUsiList = emptyMap(); showMenu = false })
                             MenuItem(Icons.Outlined.ContentCopy,
                                 text = { Text(stringResource(R.string.menu_export_main_line_csa)) },
+                                enabled = notEditing,
                                 onClick = {
                                     var root = currentNode
                                     while (root.parent != null) root = root.parent!!
@@ -1362,6 +1360,7 @@ class MainActivity : ComponentActivity() {
                                 onClick = { isBoardFlipped = !isBoardFlipped; showMenu = false })
                             MenuItem({ MarkIcon("▲") },
                                 text = { Text(stringResource(R.string.menu_play_as_sente)) },
+                                enabled = notEditing,
                                 onClick = {
                                     isAnalysisMode = false; isAutoAnalysis = false
                                     engine.sendCommand("stop")
@@ -1370,6 +1369,7 @@ class MainActivity : ComponentActivity() {
                                 })
                             MenuItem({ MarkIcon("△") },
                                 text = { Text(stringResource(R.string.menu_play_as_gote)) },
+                                enabled = notEditing,
                                 onClick = {
                                     isAnalysisMode = false; isAutoAnalysis = false
                                     engine.sendCommand("stop")
@@ -1381,9 +1381,11 @@ class MainActivity : ComponentActivity() {
                                 onClick = { showSettingsDialog = true; showMenu = false })
                             MenuItem(Icons.Outlined.History,
                                 text = { Text(stringResource(R.string.menu_history)) },
+                                enabled = notEditing,
                                 onClick = { showHistoryDialog = true; showMenu = false })
                             MenuItem(Icons.Outlined.Upload,
                                 text = { Text(stringResource(R.string.menu_export_all_history)) },
+                                enabled = notEditing,
                                 onClick = {
                                     val ts = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.JAPAN).format(Date())
                                     exportKifuLauncher.launch("shogi_kifu_$ts.zip")
@@ -1391,6 +1393,7 @@ class MainActivity : ComponentActivity() {
                                 })
                             MenuItem(Icons.Outlined.Download,
                                 text = { Text(stringResource(R.string.menu_import_history_zip)) },
+                                enabled = notEditing,
                                 onClick = {
                                     importKifuLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "*/*"))
                                     showMenu = false

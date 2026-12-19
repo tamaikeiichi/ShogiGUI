@@ -125,6 +125,6 @@
     <string name="edit_sente_turn">▲先手番</string>
     <string name="edit_gote_turn">△後手番</string>
     <string name="edit_initial">平手</string>
-    <string name="edit_clear">盤を空に</string>
+    <string name="edit_undo">元に戻す</string>
     <string name="edit_done">完了</string>
 </resources>
