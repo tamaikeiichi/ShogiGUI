@@ -10,10 +10,10 @@ class BoardDecodeTest {
         FloatArray(29) { if (it == cls) p else (1 - p) / 28 }
     } }
 
-    @Test fun unsurePiecesBecomeEmptyAndMarked() {
-        // 空きマスを 0.3 の確からしさで龍と読んだ
+    @Test fun unsurePiecesStayButAreMarked() {
+        // 空きマスかもしれないマスを 0.3 の確からしさで龍と読んだ: 龍のまま置き、「?」を付ける
         val rec = BoardRecognizer.decode(probs { r, c -> if (r == 4 && c == 4) 9 to 0.3f else 0 to 0.99f })
-        assertTrue(rec.board.isEmpty())
+        assertEquals(setOf(4 to 4), rec.board.keys)
         assertEquals(setOf(4 to 4), rec.uncertainSquares())
     }
 

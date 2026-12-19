@@ -156,7 +156,6 @@ data class RecognizedBoard(
 }
 
 object BoardRecognizer {
-    private const val UNSURE_PIECE = 0.6f
     private const val GUESS_MIN = 0.2f
     // クラスの並びは tools/board_recognition/common.py と同じ: 0=空き、1..14=先手、15..28=後手
     private val KINDS = listOf(
@@ -219,7 +218,7 @@ object BoardRecognizer {
         // 窓 1 つがマスの 0.9 倍になるよう縮める (持ち駒は盤の駒より少し小さく描かれることが多い)
         val scale = win / (0.9f * cw)
         val scaleY = win / (0.9f * ch)
-        val stride = win / 4
+        val stride = win / 3  // 窓を 1/3 ずつずらす (細かくしても見つかる駒はほとんど増えず、遅くなる)
         data class Hit(val x: Float, val y: Float, val cls: Int, val p: Float)
         val hits = java.util.Collections.synchronizedList(mutableListOf<Hit>())
         for (rg in regions) {
@@ -251,8 +250,9 @@ object BoardRecognizer {
                 if (sq / n - mean * mean < 60f) return@forEach
                 val prob = cnn.classify(input)
                 val best = prob.indices.maxBy { prob[it] }
-                val isPiece = best in 1..28 && prob[best] >= 0.8f
-                val isDigit = best >= DIGIT0 && prob[best] >= 0.7f
+                // しきい値は撮った写真で確かめて決めた (これより下げると、駒でない所を駒と読み始める)
+                val isPiece = best in 1..28 && prob[best] >= 0.6f
+                val isDigit = best >= DIGIT0 && prob[best] >= 0.5f
                 if (isPiece || isDigit) {
                     hits.add(Hit(x0 + (wx + win / 2f) / scale, y0 + (wy + win / 2f) / scaleY, best, prob[best]))
                 }
@@ -297,20 +297,10 @@ object BoardRecognizer {
     // マスごとの確率から盤を決める。玉が多すぎるなど、ありえない読み取りは確からしさの順に直す
     fun decode(probs: Array<Array<FloatArray>>): RecognizedBoard {
         // 盤の中は空きか駒のどれか。「駒ではないもの」や数は空きとして扱う
-        val choice = Array(9) { r -> IntArray(9) { c ->
-            val p = probs[r][c]
-            val best = p.indices.maxBy { p[it] }
-            if (best > 28) 0 else best
-        } }
-        // 自信のない駒は空きマスにする。写真では木目や画面の縞を細い線の駒 (龍・成香など) と見間違えやすく、
-        // 本当に駒があっても、空きにすれば盤上にない駒としてゴミ箱に入るので、置き直せば済む
+        val choice = Array(9) { r -> IntArray(9) { c -> (0..28).maxBy { probs[r][c][it] } } }
+        // 自信のない駒も一番ありそうな駒のまま置く (確からしさが低いので「?」が付く)。
+        // 撮った写真で確かめると、自信のない駒を空きにするより、そのまま置く方が正しいマスが多かった
         val unsure = Array(9) { BooleanArray(9) }
-        for (r in 0 until 9) for (c in 0 until 9) {
-            if (choice[r][c] != 0 && probs[r][c][choice[r][c]] < UNSURE_PIECE) {
-                choice[r][c] = 0
-                unsure[r][c] = true
-            }
-        }
         // 各陣の玉は 1 枚まで: 確からしさの低い玉は、玉以外で一番確かなものにする
         for (owner in listOf(1, 15)) {
             val kings = (0 until 81).filter { choice[it / 9][it % 9] == owner }
