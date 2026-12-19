@@ -5,6 +5,7 @@ import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.exp
+import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.sqrt
 
@@ -322,25 +323,40 @@ object BoardRecognizer {
             }
         }
         // 駒の数の上限: 種類ごと (成った駒も元の駒として数える) と全部で 40 枚。
-        // 多すぎる分は確からしさの低い順に空きにする (空きマスを駒と見間違えた分のことが多い)
+        // 多すぎるときは、その種類の駒のうち、次の候補 (数に余裕のある駒か空き) に変えても確からしさが
+        // 一番落ちないもの (確からしさの比が一番小さいもの) を変える。例えば銀が 6 枚あり、うち 2 枚の
+        // 次の候補が金なら、その 2 枚を金にする (金と成銀は字の形がよく似ている)
         val limit = mapOf(
             PieceType.KING to 2, PieceType.ROOK to 2, PieceType.BISHOP to 2, PieceType.GOLD to 4,
             PieceType.SILVER to 4, PieceType.KNIGHT to 4, PieceType.LANCE to 4, PieceType.PAWN to 18,
         )
-        fun squaresWithPieces() = (0 until 81).filter { choice[it / 9][it % 9] != 0 }
-            .sortedBy { probs[it / 9][it % 9][choice[it / 9][it % 9]] }
-        fun dropToEmpty(sq: Int) { choice[sq / 9][sq % 9] = 0; unsure[sq / 9][sq % 9] = true }
-        for ((type, max) in limit) {
-            val squares = squaresWithPieces().filter { pieceOf(choice[it / 9][it % 9])!!.type == type }
-            squares.take(maxOf(0, squares.size - max)).forEach(::dropToEmpty)
+        fun typeAt(sq: Int) = pieceOf(choice[sq / 9][sq % 9])?.type
+        fun count(type: PieceType) = (0 until 81).count { typeAt(it) == type }
+        while (true) {
+            val overType = limit.entries.firstOrNull { (t, max) -> count(t) > max }?.key
+            val tooMany = (0 until 81).count { choice[it / 9][it % 9] != 0 } > 40
+            if (overType == null && !tooMany) break
+            val candidates = (0 until 81).filter { if (overType != null) typeAt(it) == overType else choice[it / 9][it % 9] != 0 }
+            var bestSq = -1; var bestAlt = 0; var bestCost = Double.MAX_VALUE
+            for (sq in candidates) {
+                val p = probs[sq / 9][sq % 9]
+                // 駒が多すぎるだけなら空きにするしかない。種類が多すぎるなら、数に余裕のある別の種類にもできる
+                val alt = (0..28).filter { k ->
+                    k == 0 || (overType != null && pieceOf(k)!!.type.let { t -> t != overType && count(t) < limit.getValue(t) })
+                }.maxBy { p[it] }
+                val cost = ln(p[choice[sq / 9][sq % 9]].toDouble() + 1e-6) - ln(p[alt].toDouble() + 1e-6)
+                if (cost < bestCost) { bestCost = cost; bestSq = sq; bestAlt = alt }
+            }
+            choice[bestSq / 9][bestSq % 9] = bestAlt
+            // 変えたマスは見直してほしいので「?」を付ける
+            unsure[bestSq / 9][bestSq % 9] = true
         }
-        squaresWithPieces().let { sq -> sq.take(maxOf(0, sq.size - 40)).forEach(::dropToEmpty) }
 
         val board = mutableMapOf<Pair<Int, Int>, Piece>()
         val conf = Array(9) { FloatArray(9) }
         for (r in 0 until 9) for (c in 0 until 9) {
             pieceOf(choice[r][c])?.let { board[Pair(r, c)] = it }
-            // 空きにしたマスは見直してほしいので、確からしさを低いままにして赤枠を付ける
+            // 数の上限で変えたマスは見直してほしいので、確からしさを 0 にして「?」を付ける
             conf[r][c] = if (unsure[r][c]) 0f else probs[r][c][choice[r][c]]
         }
         // 空きにしたマスで、駒の候補がある程度ありそうなら、半透明の候補として残す
