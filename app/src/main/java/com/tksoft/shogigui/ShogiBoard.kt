@@ -4,6 +4,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 
 import android.util.Log
 import androidx.compose.animation.core.Spring
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -83,11 +90,24 @@ fun ShogiBoard(
     moveArrows: List<MoveArrow> = emptyList(),
     // 盤面9x9マス部分の画面上の位置を通知する（打つ手の矢印を持ち駒から盤面へ引くために使用）
     onBoardBoxPositioned: (LayoutCoordinates) -> Unit = {},
-    // 見直してほしいマス (画像から読み取った局面で、読み取りに自信がないマス) に「?」を重ねる
+    // 見直してほしいマス (画像から読み取った局面で、読み取りに自信がないマス)。駒をやや透明に描く
     markedSquares: Set<Pair<Int, Int>> = emptySet(),
     // 「?」のマスに半透明で見せる駒の候補
     ghostPieces: Map<Pair<Int, Int>, Piece> = emptyMap(),
+    // 局面編集で動いた駒のアニメーション (id が変わるたびに 1 回動かす)
+    motion: BoardMotion? = null,
 ) {
+    // 0 から 1 へ進める。動いている間は、行き先のマスの駒を隠して、途中の位置に描く
+    val motionProgress = remember { Animatable(1f) }
+    LaunchedEffect(motion?.id) {
+        if (motion != null) {
+            motionProgress.snapTo(0f)
+            motionProgress.animateTo(1f, tween(durationMillis = 320, easing = FastOutSlowInEasing))
+        }
+    }
+    val moving = motion?.takeIf { motionProgress.value < 1f }?.moves.orEmpty()
+    val hiddenSquares = moving.filter { it.from != null }.map { it.to }.toSet()
+    val poppingSquares = moving.filter { it.from == null }.map { it.to }.toSet()
     val boardColor = when (pvColorIndex) {
         1 -> MaterialTheme.colorScheme.primaryContainer
         2 -> MaterialTheme.colorScheme.secondaryContainer
@@ -101,7 +121,6 @@ fun ShogiBoard(
         MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f)
     val selectionColor = pieceSelectionColor()
     val gridColor = MaterialTheme.colorScheme.outline
-    val markColor = MaterialTheme.colorScheme.error
     val cellColor = MaterialTheme.colorScheme.outlineVariant
     val labelColor = MaterialTheme.colorScheme.onSurfaceVariant
     val kanjiNumbers = listOf("一", "二", "三", "四", "五", "六", "七", "八", "九")
@@ -180,27 +199,39 @@ fun ShogiBoard(
                                 contentAlignment = Alignment.Center
                             ) {
                                 val ghost = if (piece == null) ghostPieces[clickedPos] else null
+                                // 盤の外から置いた駒は、小さい所から大きくなって現れる
+                                val pop = if (clickedPos in poppingSquares) 0.4f + 0.6f * motionProgress.value else 1f
                                 ShogiSquare(
-                                    modifier = Modifier.fillMaxSize().then(if (ghost != null) Modifier.alpha(0.35f) else Modifier),
-                                    piece = piece ?: ghost,
+                                    // 見直してほしいマスの駒はやや透明に、置いていない候補の駒はもっと薄く描く
+                                    modifier = Modifier.fillMaxSize()
+                                        .then(if (ghost != null) Modifier.alpha(0.25f) else if (clickedPos in markedSquares) Modifier.alpha(0.5f) else Modifier)
+                                        .then(if (pop < 1f) Modifier.graphicsLayer { scaleX = pop; scaleY = pop; alpha = pop } else Modifier),
+                                    piece = if (clickedPos in hiddenSquares) null else piece ?: ghost,
                                     isFlipped = isFlipped,
                                     fontSize = pieceFontSize
                                 )
-                                // 見直してほしいマスには、駒の上に半透明の「?」を重ねる
-                                if (clickedPos in markedSquares) {
-                                    Text(
-                                        "?",
-                                        color = markColor.copy(alpha = 0.55f),
-                                        fontSize = pieceFontSize * 1.1f,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                }
                             }
                         }
                     }
                 }
             }
                 BoardMoveArrows(arrows = moveArrows, boardState = boardState, isFlipped = isFlipped, modifier = Modifier.fillMaxSize())
+                // 盤の中で動いている駒
+                val cellW = maxWidth / 9
+                val cellH = maxHeight / 9
+                for (m in moving) {
+                    val from = m.from ?: continue
+                    val (x, y) = m.position(motionProgress.value)
+                    ShogiSquare(
+                        modifier = Modifier
+                            .size(cellW, cellH)
+                            .offset(x = cellW * x, y = cellH * y)
+                            .zIndex(1f),
+                        piece = m.piece,
+                        isFlipped = isFlipped,
+                        fontSize = pieceFontSize
+                    )
+                }
             }
             // ... (段ラベル部分は変更なし)
 
@@ -229,6 +260,30 @@ fun ShogiBoard(
         }
     }
 }
+
+// 局面編集で動いた駒。from == null は盤の外 (持ち駒・ゴミ箱) から置いた駒。
+// arc なら、from と to を結ぶ線を長軸とする楕円の半分を通る (入れ替える 2 枚は向きが逆なので、反対側の半分を通る)
+data class PieceMotion(val from: Pair<Int, Int>?, val to: Pair<Int, Int>, val piece: Piece, val arc: Boolean = false) {
+    // 進み具合 t (0..1) のときの位置 (マスの左上を 1 マス単位で。x は筋の並び、y は段)
+    fun position(t: Float): Pair<Float, Float> {
+        val f = from ?: return Pair(to.second.toFloat(), to.first.toFloat())
+        val fx = f.second.toFloat(); val fy = f.first.toFloat()
+        val tx = to.second.toFloat(); val ty = to.first.toFloat()
+        if (!arc) return Pair(fx + (tx - fx) * t, fy + (ty - fy) * t)
+        val cx = (fx + tx) / 2; val cy = (fy + ty) / 2
+        val hx = (tx - fx) / 2; val hy = (ty - fy) / 2
+        val angle = Math.PI * t
+        val c = (-kotlin.math.cos(angle)).toFloat(); val s = kotlin.math.sin(angle).toFloat()
+        // 短軸は長軸の半分 (近い 2 枚でも重ならないよう、少なくとも 0.6 マスふくらませる)
+        val len = kotlin.math.sqrt(hx * hx + hy * hy).coerceAtLeast(1e-3f)
+        val minor = maxOf(len * 0.5f, 0.6f)
+        val px = -hy / len * minor; val py = hx / len * minor
+        // 端のマスどうしでは楕円が盤の外へはみ出すので、盤の中に収める
+        return Pair((cx + hx * c + px * s).coerceIn(0f, 8f), (cy + hy * c + py * s).coerceIn(0f, 8f))
+    }
+}
+
+data class BoardMotion(val id: Int, val moves: List<PieceMotion>)
 
 // 盤上に描く指し手の矢印。from == null は駒打ち（持ち駒から引くので DropMoveArrowOverlay 側で描く）。
 // fillColor == null は塗りつぶしなし（輪郭だけ）の矢印。

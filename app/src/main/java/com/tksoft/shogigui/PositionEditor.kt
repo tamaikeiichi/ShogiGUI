@@ -110,6 +110,11 @@ class PositionEditState(val start: KifuNode, recognized: RecognizedBoard? = null
     val uncertain = mutableStateListOf<Pair<Int, Int>>()
     // 「?」のマスに半透明で見せる駒の候補。タップするとゴミ箱 (詰将棋なら後手の持ち駒) から取って置く
     val guesses = mutableStateMapOf<Pair<Int, Int>, Piece>()
+    // 盤に見せる、いま動いた駒のアニメーション (盤の中の移動・入れ替え、盤の外から置いた駒)
+    var motion by mutableStateOf<BoardMotion?>(null)
+        private set
+    private var motionId = 0
+    private fun animate(vararg moves: PieceMotion) { motion = BoardMotion(++motionId, moves.toList()) }
 
     init {
         if (recognized != null) {
@@ -133,6 +138,13 @@ class PositionEditState(val start: KifuNode, recognized: RecognizedBoard? = null
             uncertain.addAll(recognized.uncertainSquares())
             guesses.putAll(recognized.guesses)
             recognizedSfen = sfen()
+        } else {
+            // 盤にも駒台にもない駒 (ゴミ箱に入れたまま完了した駒など) は、ゴミ箱に入れておく
+            val missing = BoardRecognizer.missingPieces(board).toMutableList()
+            for (hand in listOf(senteHand, goteHand)) for ((type, n) in hand) {
+                repeat(n) { val i = missing.indexOfFirst { it.type == type }; if (i >= 0) missing.removeAt(i) }
+            }
+            trash.addAll(missing)
         }
     }
 
@@ -198,7 +210,7 @@ class PositionEditState(val start: KifuNode, recognized: RecognizedBoard? = null
         if (guess != null && occupant == null && sel == null) {
             val i = trash.indexOfFirst { it.type == guess.type }
             val taken = if (i >= 0) { trash.removeAt(i); true } else takeFromHand(Player.GOTE, guess.type)
-            if (taken) { board = board + (pos to guess); return@recording }
+            if (taken) { board = board + (pos to guess); animate(PieceMotion(null, pos, guess)); return@recording }
         }
         if (sel is EditSelection.Square && sel.pos == pos) {
             selection = null; popupSquare = pos; return@recording
@@ -209,16 +221,20 @@ class PositionEditState(val start: KifuNode, recognized: RecognizedBoard? = null
             when (sel) {
                 is EditSelection.Square -> board[sel.pos]?.let { p ->
                     board = board + (sel.pos to occupant) + (pos to p)
+                    // 2 枚が 1 つの楕円の半分ずつを通って入れ替わる
+                    animate(PieceMotion(sel.pos, pos, p, arc = true), PieceMotion(pos, sel.pos, occupant, arc = true))
                     selection = null; return@recording
                 }
                 is EditSelection.Hand -> if (occupant.type != PieceType.KING && takeFromHand(sel.player, sel.type)) {
                     addToHand(sel.player, occupant.type)
                     board = board + (pos to Piece(sel.type, sel.player))
+                    animate(PieceMotion(null, pos, Piece(sel.type, sel.player)))
                     selection = null; popupSquare = pos; return@recording
                 }
                 is EditSelection.Trash -> trash.getOrNull(sel.index)?.let { p ->
                     trash[sel.index] = occupant
                     board = board + (pos to p)
+                    animate(PieceMotion(null, pos, p))
                     selection = null; popupSquare = pos; return@recording
                 }
                 null -> {}
@@ -229,12 +245,15 @@ class PositionEditState(val start: KifuNode, recognized: RecognizedBoard? = null
             null -> {}
             is EditSelection.Square -> board[sel.pos]?.let { p ->
                 board = board - sel.pos + (pos to p); popupSquare = pos
+                animate(PieceMotion(sel.pos, pos, p))
             }
             is EditSelection.Hand -> if (takeFromHand(sel.player, sel.type)) {
                 board = board + (pos to Piece(sel.type, sel.player)); popupSquare = pos
+                animate(PieceMotion(null, pos, Piece(sel.type, sel.player)))
             }
             is EditSelection.Trash -> trash.getOrNull(sel.index)?.let { p ->
                 trash.removeAt(sel.index); board = board + (pos to p); popupSquare = pos
+                animate(PieceMotion(null, pos, p))
             }
         }
         selection = null

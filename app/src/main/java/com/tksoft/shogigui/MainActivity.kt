@@ -876,7 +876,8 @@ class MainActivity : ComponentActivity() {
                         if (editing != null) null else currentNode.lastFrom, if (editing != null) null else currentNode.lastTo,
                         if (editing != null) 0 else currentNode.pvColorIndex, if (editing != null) emptyList() else moveArrows, onBoardBoxPositioned,
                         markedSquares = editing?.uncertain?.toSet() ?: emptySet(),
-                        ghostPieces = editing?.guesses?.toMap() ?: emptyMap())
+                        ghostPieces = editing?.guesses?.toMap() ?: emptyMap(),
+                        motion = editing?.motion)
                 }
 
                 // レイアウトは3種類:
