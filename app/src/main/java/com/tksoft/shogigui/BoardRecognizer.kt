@@ -161,6 +161,9 @@ data class RecognizedBoard(
 
 object BoardRecognizer {
     private const val GUESS_MIN = 0.2f
+    // 持ち駒: 1 枚だけで駒とみなす確からしさと、よく読めた駒のそばなら駒とみなす確からしさ
+    private const val HAND_ALONE = 0.9f
+    private const val HAND_NEAR = 0.6f
     // クラスの並びは tools/board_recognition/common.py と同じ: 0=空き、1..14=先手、15..28=後手
     private val KINDS = listOf(
         PieceType.KING to false, PieceType.ROOK to false, PieceType.BISHOP to false, PieceType.GOLD to false,
@@ -254,8 +257,9 @@ object BoardRecognizer {
                 if (sq / n - mean * mean < 60f) return@forEach
                 val prob = cnn.classify(input)
                 val best = prob.indices.maxBy { prob[it] }
-                // しきい値は撮った写真で確かめて決めた (これより下げると、駒でない所を駒と読み始める)
-                val isPiece = best in 1..28 && prob[best] >= 0.9f
+                // しきい値は撮った写真で確かめて決めた。駒台の駒は傾いて重なっていて読みにくいので、
+                // ここでは低めに拾い、後で「よく読めた駒のそば」のものだけを残す
+                val isPiece = best in 1..28 && prob[best] >= HAND_NEAR
                 val isDigit = best >= DIGIT0 && prob[best] >= 0.5f
                 if (isPiece || isDigit) {
                     hits.add(Hit(x0 + (wx + win / 2f) / scale, y0 + (wy + win / 2f) / scaleY, best, prob[best]))
@@ -266,6 +270,15 @@ object BoardRecognizer {
         val kept = mutableListOf<Hit>()
         for (h in hits.sortedByDescending { it.p }) {
             if (kept.none { kotlin.math.abs(it.x - h.x) < 0.55f * cw && kotlin.math.abs(it.y - h.y) < 0.55f * ch }) kept.add(h)
+        }
+        // 1 枚だけ離れている駒は、よく読めたもの (HAND_ALONE 以上) だけを残す。よく読めた同じ側の駒から
+        // 2 マス以内なら、少し自信がなくても駒台の駒とみなす (駒でない所を駒と読んだものは、たいてい 1 つだけ離れている)
+        fun isGote(cls: Int) = cls > 14
+        val strong = kept.filter { it.cls in 1..28 && it.p >= HAND_ALONE }
+        kept.retainAll { h ->
+            h.cls >= DIGIT0 || h.p >= HAND_ALONE || strong.any { s ->
+                isGote(s.cls) == isGote(h.cls) && kotlin.math.abs(s.x - h.x) < 2 * cw && kotlin.math.abs(s.y - h.y) < 2 * ch
+            }
         }
         val digits = kept.filter { it.cls >= DIGIT0 }.toMutableList()
         val sente = mutableMapOf<PieceType, Int>(); val gote = mutableMapOf<PieceType, Int>()
