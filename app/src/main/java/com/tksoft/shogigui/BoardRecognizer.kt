@@ -255,7 +255,7 @@ object BoardRecognizer {
                 val prob = cnn.classify(input)
                 val best = prob.indices.maxBy { prob[it] }
                 // しきい値は撮った写真で確かめて決めた (これより下げると、駒でない所を駒と読み始める)
-                val isPiece = best in 1..28 && prob[best] >= 0.6f
+                val isPiece = best in 1..28 && prob[best] >= 0.9f
                 val isDigit = best >= DIGIT0 && prob[best] >= 0.5f
                 if (isPiece || isDigit) {
                     hits.add(Hit(x0 + (wx + win / 2f) / scale, y0 + (wy + win / 2f) / scaleY, best, prob[best]))

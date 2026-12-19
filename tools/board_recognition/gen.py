@@ -15,7 +15,7 @@ from multiprocessing import Pool
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-from common import CELL, CLASSES, KINDS, LABELS, NUM_CLASSES, class_index, rgb_to_input, OTHER, DIGIT0
+from common import CELL, CLASSES, KINDS, LABELS, FULL_LABELS, NUM_CLASSES, class_index, rgb_to_input, OTHER, DIGIT0
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -48,7 +48,7 @@ FONT_FILES = [
     (f"{WIN_FONTS}/HGRGE.TTC", 0),    # HGゴシックE
     (f"{WIN_FONTS}/HGRSGU.TTC", 0),   # HG創英角ゴシックUB
 ]
-ALL_CHARS = sorted({c for v in LABELS.values() for s in v for c in s} | {"成"})
+ALL_CHARS = sorted({c for d in (LABELS, FULL_LABELS) for v in d.values() for s in v for c in s} | {"成"})
 
 S = 96  # 描くときの1マスの大きさ (あとで CELL に縮める)
 
@@ -110,10 +110,14 @@ def board_style():
         "piece": random.choices(["text", "koma"], [0.5, 0.5])[0],
         "font": random.choice(FONTS),
         "scale": random.uniform(0.5, 0.82),
-        "koma_fill": random.choice([rand_wood(), rand_wood(), (250, 240, 215), (245, 235, 220), (238, 232, 222)]),
+        # 駒の色: 木・白っぽい・大盤の黄緑
+        "koma_fill": random.choice([rand_wood(), rand_wood(), (250, 240, 215), (245, 235, 220), (238, 232, 222),
+                                    (random.randint(205, 235), random.randint(225, 245), random.randint(130, 180))]),
         "text": tuple(random.randint(210, 255) for _ in range(3)) if dark else tuple(random.randint(0, 50) for _ in range(3)),
         "red_promoted": random.random() < 0.55,
         "bold": random.random() < 0.3,
+        # 駒の名前を 2 字で書く盤 (本物の駒・大盤)
+        "full_names": random.random() < 0.3,
     }
 
 
@@ -133,9 +137,10 @@ def draw_label(layer, cx, cy, size, label, st, promoted):
         d.text((cx, cy + h / 2), label[1], font=f, fill=color, anchor="mm", stroke_width=stroke, stroke_fill=color)
 
 
-def draw_piece(img, cx, cy, kind, gote, st):
-    """マスの中心 (cx, cy) に駒を1枚描く。後手は 180° 回す"""
-    label = random.choice(LABELS[kind])
+def draw_piece(img, cx, cy, kind, gote, st, tilt=4):
+    """マスの中心 (cx, cy) に駒を1枚描く。後手は 180° 回す。tilt は傾きの最大 (度)"""
+    # 本物の駒や大盤では 2 字の名前 (歩兵・香車など) が多い。盤ごとにどちらかに決める
+    label = random.choice(FULL_LABELS[kind] if st.get("full_names") and kind in FULL_LABELS else LABELS[kind])
     promoted = kind.startswith("+")
     layer = Image.new("RGBA", (S * 2, S * 2), (0, 0, 0, 0))
     c = S  # layer の中心
@@ -154,7 +159,7 @@ def draw_piece(img, cx, cy, kind, gote, st):
         draw_label(layer, c, c + h * 0.06, size, label, dict(st, text=(20, 20, 20), dark=False), promoted)
     else:
         draw_label(layer, c, c, S * st["scale"] * random.uniform(0.92, 1.08), label, st, promoted)
-    angle = (180 if gote else 0) + random.uniform(-4, 4)
+    angle = (180 if gote else 0) + random.uniform(-tilt, tilt)
     layer = layer.rotate(angle, resample=Image.BICUBIC, center=(c, c))
     img.alpha_composite(layer, (int(cx - c + random.uniform(-2, 2)), int(cy - c + random.uniform(-2, 2))))
 
@@ -282,8 +287,10 @@ def sample(seed):
     if random.random() < 0.15:
         hl = random.choice([(150, 200, 255), (255, 230, 120), (255, 180, 160), (200, 230, 170), (230, 200, 150)])
         d.rectangle([S, S, 2 * S, 2 * S], fill=hl)
-    # 盤の外 (駒台・持ち駒の欄) のように罫線のない所も学ぶ
-    grid = random.random() >= 0.25
+    label = 0
+    mode = random.choices(["piece", "hand", "other", "digit"], [0.65, 0.15, 0.1, 0.1])[0]
+    # 盤の外 (駒台・持ち駒の欄) のように罫線のない所も学ぶ。駒台には罫線がない
+    grid = mode != "hand" and random.random() >= 0.25
     for i in range(4) if grid else []:
         p = i * S
         d.line([(p, 0), (p, 3 * S)], fill=st["line"], width=st["line_w"])
@@ -294,9 +301,23 @@ def sample(seed):
             r = random.randint(2, 5)
             d.ellipse([x - r, y - r, x + r, y + r], fill=st["line"])
 
-    label = 0
-    mode = random.choices(["piece", "other", "digit"], [0.8, 0.1, 0.1])[0]
-    for gy in range(3):
+    if mode == "hand":
+        # 駒台: 同じ種類の駒が傾いて重なり合っている (テレビ中継の駒台など)。真ん中の駒の種類を学ぶ
+        kind, gote = random_kind(), random.random() < 0.5
+        label = class_index(kind, gote)
+        others = []
+        for _ in range(random.randint(0, 7)):
+            ang = random.uniform(0, 2 * math.pi); dist = S * random.uniform(0.4, 1.1)
+            k2 = kind if random.random() < 0.6 else random_kind()
+            others.append((1.5 * S + dist * math.cos(ang), 1.5 * S + dist * math.sin(ang), k2, dist))
+        # 真ん中の駒より奥にある駒を先に描き、手前の駒 (真ん中から離れたものだけ) を後で描く
+        front = [o for o in others if o[3] > 0.65 * S and random.random() < 0.4]
+        for x, y, k2, _ in [o for o in others if o not in front]:
+            draw_piece(img, x, y, k2, gote, st, tilt=40)
+        draw_piece(img, 1.5 * S, 1.5 * S, kind, gote, st, tilt=40)
+        for x, y, k2, _ in front:
+            draw_piece(img, x, y, k2, gote, st, tilt=40)
+    for gy in range(3) if mode != "hand" else []:
         for gx in range(3):
             center = gx == 1 and gy == 1
             if center and mode == "other":
