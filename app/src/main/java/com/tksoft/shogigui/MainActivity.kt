@@ -233,12 +233,14 @@ class MainActivity : ComponentActivity() {
                 var editState by remember { mutableStateOf<PositionEditState?>(null) }
                 val editing = editState
                 val boardState = editing?.board ?: currentNode.board
+                // 駒を動かすアニメーション (局面編集・検討)。メニューの一番下で切り替える
+                var animatePieces by remember { mutableStateOf(prefs.getBoolean("animate_pieces", true)) }
                 // 検討で 1 手進めた・戻したときも、局面編集と同じように駒を動かして見せる
                 val shownNode = remember { arrayOfNulls<KifuNode>(1) }
                 val reviewMotion = remember(currentNode) {
                     nodeMotion(shownNode[0], currentNode, nextMotionId()).also { shownNode[0] = currentNode }
                 }
-                val boardMotion = if (editing != null) editing.motion else reviewMotion
+                val boardMotion = if (!animatePieces) null else if (editing != null) editing.motion else reviewMotion
                 val senteHand = editing?.senteHand ?: currentNode.senteHand
                 val goteHand = editing?.goteHand ?: currentNode.goteHand
                 val currentPlayer = editing?.turn ?: currentNode.currentPlayer
@@ -1544,10 +1546,22 @@ class MainActivity : ComponentActivity() {
                             MenuItem(Icons.Outlined.Settings,
                                 text = { Text(stringResource(R.string.menu_settings)) },
                                 onClick = { showSettingsDialog = true; showMenu = false })
-                            // 一番下は、アプリに入れているソフトウェアのライセンスの一覧
+                            // アプリに入れているソフトウェアのライセンスの一覧
                             MenuItem(Icons.Outlined.Info,
                                 text = { Text(stringResource(R.string.menu_licenses)) },
                                 onClick = { showLicenses = true; showMenu = false })
+                            // 一番下: 駒のアニメーションのオン・オフ (押してもメニューは閉じない)
+                            MenuItem(
+                                icon = {
+                                    Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                                        Checkbox(checked = animatePieces, onCheckedChange = null)
+                                    }
+                                },
+                                text = { Text(stringResource(R.string.menu_animate_pieces)) },
+                                onClick = {
+                                    animatePieces = !animatePieces
+                                    prefs.edit().putBoolean("animate_pieces", animatePieces).apply()
+                                })
                     }
                     }
                 }
