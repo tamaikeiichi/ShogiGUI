@@ -1,5 +1,9 @@
 package com.tksoft.shogigui
 
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.Spring
@@ -113,8 +117,9 @@ class PositionEditState(val start: KifuNode, recognized: RecognizedBoard? = null
     // 盤に見せる、いま動いた駒のアニメーション (盤の中の移動・入れ替え、盤の外から置いた駒)
     var motion by mutableStateOf<BoardMotion?>(null)
         private set
-    private var motionId = 0
-    private fun animate(vararg moves: PieceMotion) { motion = BoardMotion(++motionId, moves.toList()) }
+    private fun animate(vararg moves: PieceMotion, exits: List<ExitMotion> = emptyList()) {
+        motion = BoardMotion(nextMotionId(), moves.toList(), exits)
+    }
 
     init {
         if (recognized != null) {
@@ -210,7 +215,11 @@ class PositionEditState(val start: KifuNode, recognized: RecognizedBoard? = null
         if (guess != null && occupant == null && sel == null) {
             val i = trash.indexOfFirst { it.type == guess.type }
             val taken = if (i >= 0) { trash.removeAt(i); true } else takeFromHand(Player.GOTE, guess.type)
-            if (taken) { board = board + (pos to guess); animate(PieceMotion(null, pos, guess)); return@recording }
+            if (taken) {
+                board = board + (pos to guess)
+                animate(PieceMotion(null, pos, guess, source = if (i >= 0) MotionSource.Trash else MotionSource.Hand(Player.GOTE)))
+                return@recording
+            }
         }
         if (sel is EditSelection.Square && sel.pos == pos) {
             selection = null; popupSquare = pos; return@recording
@@ -228,13 +237,15 @@ class PositionEditState(val start: KifuNode, recognized: RecognizedBoard? = null
                 is EditSelection.Hand -> if (occupant.type != PieceType.KING && takeFromHand(sel.player, sel.type)) {
                     addToHand(sel.player, occupant.type)
                     board = board + (pos to Piece(sel.type, sel.player))
-                    animate(PieceMotion(null, pos, Piece(sel.type, sel.player)))
+                    animate(PieceMotion(null, pos, Piece(sel.type, sel.player), source = MotionSource.Hand(sel.player)),
+                        exits = listOf(ExitMotion(pos, null, Piece(occupant.type, sel.player), MotionSource.Hand(sel.player))))
                     selection = null; popupSquare = pos; return@recording
                 }
                 is EditSelection.Trash -> trash.getOrNull(sel.index)?.let { p ->
                     trash[sel.index] = occupant
                     board = board + (pos to p)
-                    animate(PieceMotion(null, pos, p))
+                    animate(PieceMotion(null, pos, p, source = MotionSource.Trash),
+                        exits = listOf(ExitMotion(pos, null, occupant, MotionSource.Trash)))
                     selection = null; popupSquare = pos; return@recording
                 }
                 null -> {}
@@ -249,11 +260,11 @@ class PositionEditState(val start: KifuNode, recognized: RecognizedBoard? = null
             }
             is EditSelection.Hand -> if (takeFromHand(sel.player, sel.type)) {
                 board = board + (pos to Piece(sel.type, sel.player)); popupSquare = pos
-                animate(PieceMotion(null, pos, Piece(sel.type, sel.player)))
+                animate(PieceMotion(null, pos, Piece(sel.type, sel.player), source = MotionSource.Hand(sel.player)))
             }
             is EditSelection.Trash -> trash.getOrNull(sel.index)?.let { p ->
                 trash.removeAt(sel.index); board = board + (pos to p); popupSquare = pos
-                animate(PieceMotion(null, pos, p))
+                animate(PieceMotion(null, pos, p, source = MotionSource.Trash))
             }
         }
         selection = null
@@ -290,8 +301,14 @@ class PositionEditState(val start: KifuNode, recognized: RecognizedBoard? = null
         popupSquare = null
         when (val sel = selection) {
             null -> return@recording trash.isNotEmpty()
-            is EditSelection.Square -> board[sel.pos]?.let { trash.add(it); board = board - sel.pos }
-            is EditSelection.Hand -> if (takeFromHand(sel.player, sel.type)) trash.add(Piece(sel.type, sel.player))
+            is EditSelection.Square -> board[sel.pos]?.let {
+                trash.add(it); board = board - sel.pos
+                animate(exits = listOf(ExitMotion(sel.pos, null, it, MotionSource.Trash)))
+            }
+            is EditSelection.Hand -> if (takeFromHand(sel.player, sel.type)) {
+                trash.add(Piece(sel.type, sel.player))
+                animate(exits = listOf(ExitMotion(null, MotionSource.Hand(sel.player), Piece(sel.type, sel.player), MotionSource.Trash)))
+            }
             is EditSelection.Trash -> {}
         }
         selection = null
@@ -322,7 +339,7 @@ class PositionEditState(val start: KifuNode, recognized: RecognizedBoard? = null
 }
 
 // 盤のマス (row, col) の画面 (ウィンドウ) 上の範囲。盤を 180° 回して表示していても正しい範囲になる
-private fun squareRectInWindow(coords: LayoutCoordinates, pos: Pair<Int, Int>): Rect {
+internal fun squareRectInWindow(coords: LayoutCoordinates, pos: Pair<Int, Int>): Rect {
     val w = coords.size.width / 9f
     val h = coords.size.height / 9f
     val a = coords.localToWindow(Offset(pos.second * w, pos.first * h))
@@ -494,8 +511,6 @@ fun TrashButton(state: PositionEditState, modifier: Modifier = Modifier) {
                         modifier = Modifier.padding(8.dp).widthIn(max = 320.dp)
                     ) {
                         Column(modifier = Modifier.padding(12.dp)) {
-                            Text(stringResource(R.string.edit_trash_restore), style = MaterialTheme.typography.titleSmall,
-                                modifier = Modifier.padding(start = 4.dp, bottom = 8.dp))
                             // 同じ駒 (種類・成り・向き) はまとめて枚数を出す
                             val groups = state.trash.withIndex().groupBy { it.value }.entries
                                 .sortedWith(compareBy({ it.key.owner }, { it.key.type.ordinal }, { it.key.isPromoted }))
@@ -580,3 +595,64 @@ fun PositionEditPanel(state: PositionEditState, onBackToImage: (() -> Unit)? = n
         }
     }
 }
+
+// 局面編集で、持ち駒やゴミ箱から盤へ置いた駒が飛んでいくところを、画面全体の上に描く。
+// 盤のほうは、動いている間その行き先のマスを空けておく (ShogiBoard の motion)
+@Composable
+fun EditFlyOverlay(
+    motion: BoardMotion?,
+    progress: () -> Float,
+    boardCoords: LayoutCoordinates?,
+    // 駒が出ていく所 (画面上の範囲)。持ち駒は最後の 1 枚だと置いた後には消えているので、最後に見えていた範囲
+    sourceRect: (MotionSource, Piece) -> Rect?,
+    isFlipped: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    var own by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    Box(modifier.onGloballyPositioned { own = it }) {
+        val t = progress()
+        if (motion == null || t >= 1f) return@Box
+        val o = own?.takeIf { it.isAttached } ?: return@Box
+        val board = boardCoords?.takeIf { it.isAttached } ?: return@Box
+        val density = LocalDensity.current
+        // ゴミ箱は駒を吸い込む・吐き出すように、小さくして出し入れする
+        fun scaleAt(where: MotionSource?) = if (where == MotionSource.Trash) 0.15f else 1f
+        val flights = motion.moves.mapNotNull { m ->
+            val src = m.source?.let { sourceRect(it, m.piece) } ?: return@mapNotNull null
+            val dst = squareRectInWindow(board, m.to)
+            // 出てくる駒は小さい所から、着くまでに大きくなる
+            val k = scaleAt(m.source)
+            Flight(src.center, dst.center, dst, m.piece, k + (1f - k) * t, 1f)
+        } + motion.exits.mapNotNull { e ->
+            val start = e.from?.let { squareRectInWindow(board, it) } ?: e.source?.let { sourceRect(it, e.piece) } ?: return@mapNotNull null
+            val end = sourceRect(e.dest, e.piece) ?: return@mapNotNull null
+            val cell = squareRectInWindow(board, 0 to 0)
+            // 吸い込まれる駒は、終わりほど速く小さくなる
+            val k = scaleAt(e.dest)
+            val tt = t * t
+            Flight(start.center, end.center, cell, e.piece, 1f + (k - 1f) * tt, if (e.dest == MotionSource.Trash) 1f - 0.6f * tt else 1f, eased = tt)
+        }
+        for (f in flights) {
+            val p = if (f.eased != null) f.eased else t
+            val a = o.windowToLocal(f.start)
+            val b = o.windowToLocal(f.end)
+            val x = a.x + (b.x - a.x) * p
+            val y = a.y + (b.y - a.y) * p
+            val w = f.cell.width; val h = f.cell.height
+            with(density) {
+                ShogiSquare(
+                    modifier = Modifier
+                        .offset { IntOffset((x - w / 2).roundToInt(), (y - h / 2).roundToInt()) }
+                        .size(w.toDp(), h.toDp())
+                        .graphicsLayer { scaleX = f.scale; scaleY = f.scale; alpha = f.alpha }
+                        .rotate(if (isFlipped) 180f else 0f),
+                    piece = f.piece,
+                    isFlipped = isFlipped,
+                    fontSize = (w * pieceFontToCellRatio).toSp()
+                )
+            }
+        }
+    }
+}
+
+private class Flight(val start: Offset, val end: Offset, val cell: Rect, val piece: Piece, val scale: Float, val alpha: Float, val eased: Float? = null)

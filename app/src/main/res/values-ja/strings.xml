@@ -122,7 +122,6 @@
     <string name="edit_unpromote">不成</string>
     <string name="edit_reverse">逆向き</string>
     <string name="edit_trash">ゴミ箱</string>
-    <string name="edit_trash_restore">捨てた駒を戻す</string>
     <string name="edit_sente_turn">▲先手番</string>
     <string name="edit_gote_turn">△後手番</string>
     <string name="edit_initial">平手</string>

@@ -4,6 +4,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 
 import android.util.Log
 import androidx.compose.animation.core.Spring
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.size
@@ -96,18 +97,14 @@ fun ShogiBoard(
     ghostPieces: Map<Pair<Int, Int>, Piece> = emptyMap(),
     // 局面編集で動いた駒のアニメーション (id が変わるたびに 1 回動かす)
     motion: BoardMotion? = null,
+    // motion の進み具合 (rememberMotionProgress)。盤の外から飛んでくる駒の描画とそろえるため外から渡す
+    motionProgress: () -> Float = { 1f },
 ) {
-    // 0 から 1 へ進める。動いている間は、行き先のマスの駒を隠して、途中の位置に描く
-    val motionProgress = remember { Animatable(1f) }
-    LaunchedEffect(motion?.id) {
-        if (motion != null) {
-            motionProgress.snapTo(0f)
-            motionProgress.animateTo(1f, tween(durationMillis = 320, easing = FastOutSlowInEasing))
-        }
-    }
-    val moving = motion?.takeIf { motionProgress.value < 1f }?.moves.orEmpty()
-    val hiddenSquares = moving.filter { it.from != null }.map { it.to }.toSet()
-    val poppingSquares = moving.filter { it.from == null }.map { it.to }.toSet()
+    val t = motionProgress()
+    val moving = motion?.takeIf { t < 1f }?.moves.orEmpty()
+    // 動いてくる駒の行き先は、着くまで空けておく。どこから来たか分からない駒だけ、その場で大きくなって現れる
+    val hiddenSquares = moving.filter { it.from != null || it.source != null }.map { it.to }.toSet()
+    val poppingSquares = moving.filter { it.from == null && it.source == null }.map { it.to }.toSet()
     val boardColor = when (pvColorIndex) {
         1 -> MaterialTheme.colorScheme.primaryContainer
         2 -> MaterialTheme.colorScheme.secondaryContainer
@@ -200,7 +197,7 @@ fun ShogiBoard(
                             ) {
                                 val ghost = if (piece == null) ghostPieces[clickedPos] else null
                                 // 盤の外から置いた駒は、小さい所から大きくなって現れる
-                                val pop = if (clickedPos in poppingSquares) 0.4f + 0.6f * motionProgress.value else 1f
+                                val pop = if (clickedPos in poppingSquares) 0.4f + 0.6f * t else 1f
                                 ShogiSquare(
                                     // 見直してほしいマスの駒はやや透明に、置いていない候補の駒はもっと薄く描く
                                     modifier = Modifier.fillMaxSize()
@@ -221,7 +218,7 @@ fun ShogiBoard(
                 val cellH = maxHeight / 9
                 for (m in moving) {
                     val from = m.from ?: continue
-                    val (x, y) = m.position(motionProgress.value)
+                    val (x, y) = m.position(t)
                     ShogiSquare(
                         modifier = Modifier
                             .size(cellW, cellH)
@@ -263,7 +260,11 @@ fun ShogiBoard(
 
 // 局面編集で動いた駒。from == null は盤の外 (持ち駒・ゴミ箱) から置いた駒。
 // arc なら、from と to を結ぶ線を長軸とする楕円の半分を通る (入れ替える 2 枚は向きが逆なので、反対側の半分を通る)
-data class PieceMotion(val from: Pair<Int, Int>?, val to: Pair<Int, Int>, val piece: Piece, val arc: Boolean = false) {
+data class PieceMotion(
+    val from: Pair<Int, Int>?, val to: Pair<Int, Int>, val piece: Piece, val arc: Boolean = false,
+    // 盤の外から置いた駒の出どころ (持ち駒・ゴミ箱)。EditFlyOverlay がそこから飛ばす
+    val source: MotionSource? = null,
+) {
     // 進み具合 t (0..1) のときの位置 (マスの左上を 1 マス単位で。x は筋の並び、y は段)
     fun position(t: Float): Pair<Float, Float> {
         val f = from ?: return Pair(to.second.toFloat(), to.first.toFloat())
@@ -283,7 +284,68 @@ data class PieceMotion(val from: Pair<Int, Int>?, val to: Pair<Int, Int>, val pi
     }
 }
 
-data class BoardMotion(val id: Int, val moves: List<PieceMotion>)
+data class BoardMotion(val id: Int, val moves: List<PieceMotion>, val exits: List<ExitMotion> = emptyList())
+
+// 盤 (from) か盤の外 (source) から、盤の外 (dest: ゴミ箱・持ち駒) へ出ていく駒
+data class ExitMotion(val from: Pair<Int, Int>?, val source: MotionSource?, val piece: Piece, val dest: MotionSource)
+
+// アニメーションの id は、局面編集と検討で重ならないようアプリ全体で 1 つの通し番号にする
+private var lastMotionId = 0
+fun nextMotionId(): Int = ++lastMotionId
+
+// 検討で表示する局面が 1 手進んだ・戻ったときの駒の動き。それ以外 (飛んだ・分岐を移った) は動かさない
+fun nodeMotion(prev: KifuNode?, cur: KifuNode, id: Int): BoardMotion? {
+    if (prev == null) return null
+    if (cur.parent === prev) {
+        val to = cur.lastTo ?: return null
+        val arrived = cur.board[to] ?: return null
+        val from = cur.lastFrom
+        // 成る手は、成る前の駒で動いて、着いたら成った駒になる
+        val m = if (from != null) PieceMotion(from, to, prev.board[from] ?: arrived)
+        else PieceMotion(null, to, arrived, source = MotionSource.Hand(arrived.owner))
+        return BoardMotion(id, listOf(m))
+    }
+    if (prev.parent === cur) {
+        val from = prev.lastFrom ?: return null
+        val to = prev.lastTo ?: return null
+        val back = cur.board[from] ?: return null
+        return BoardMotion(id, listOf(PieceMotion(to, from, back)))
+    }
+    return null
+}
+
+sealed interface MotionSource {
+    data class Hand(val player: Player) : MotionSource
+    data object Trash : MotionSource
+}
+
+// motion の進み具合 (0..1) を返す関数。値を読むのは返した関数を呼んだ所だけなので、
+// 呼び出し元の画面全体が毎フレーム描き直されることはない
+@Composable
+fun rememberMotionProgress(motion: BoardMotion?): () -> Float {
+    // 0 から 1 へ進める。動いている間は、行き先のマスの駒を隠して、途中の位置に描く。
+    // 盤は駒を動かした直後に描き直されるが、アニメーションはその次のフレームから始まる。
+    // その 1 フレームも動き始め (t = 0) として描かないと、駒が一瞬行き先に現れてから戻って見える
+    val motionProgress = remember { Animatable(1f) }
+    var runningId by remember { mutableIntStateOf(motion?.id ?: -1) }
+    var doneId by remember { mutableIntStateOf(motion?.id ?: -1) }
+    LaunchedEffect(motion?.id) {
+        if (motion != null && motion.id != doneId) {
+            motionProgress.snapTo(0f)
+            runningId = motion.id
+            motionProgress.animateTo(1f, tween(durationMillis = 320, easing = FastOutSlowInEasing))
+            doneId = motion.id
+        }
+    }
+    return {
+        when {
+            motion == null || motion.id == doneId -> 1f
+            motion.id == runningId -> motionProgress.value
+            else -> 0f
+        }
+    }
+}
+
 
 // 盤上に描く指し手の矢印。from == null は駒打ち（持ち駒から引くので DropMoveArrowOverlay 側で描く）。
 // fillColor == null は塗りつぶしなし（輪郭だけ）の矢印。

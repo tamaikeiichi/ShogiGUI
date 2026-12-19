@@ -38,4 +38,17 @@ class PositionEditSwapTest {
             assert(x in 0f..8f && y in 0f..8f)
         }
     }
+
+    @Test fun reviewStepsMoveThePiece() {
+        val root = KifuNode(createInitialBoard(), emptyMap(), emptyMap(), Player.SENTE)
+        val pawn = root.board[6 to 2]!!
+        val next = KifuNode(root.board - (6 to 2) + ((5 to 2) to pawn), emptyMap(), emptyMap(), Player.GOTE,
+            parent = root, lastFrom = 6 to 2, lastTo = 5 to 2)
+        val forward = nodeMotion(root, next, 1)!!.moves.single()
+        assertEquals((6 to 2) to (5 to 2), forward.from to forward.to)
+        val back = nodeMotion(next, root, 2)!!.moves.single()
+        assertEquals((5 to 2) to (6 to 2), back.from to back.to)
+        // 一度に何手も飛んだときは動かさない
+        assertEquals(null, nodeMotion(null, next, 3))
+    }
 }

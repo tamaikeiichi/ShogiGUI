@@ -233,6 +233,12 @@ class MainActivity : ComponentActivity() {
                 var editState by remember { mutableStateOf<PositionEditState?>(null) }
                 val editing = editState
                 val boardState = editing?.board ?: currentNode.board
+                // 検討で 1 手進めた・戻したときも、局面編集と同じように駒を動かして見せる
+                val shownNode = remember { arrayOfNulls<KifuNode>(1) }
+                val reviewMotion = remember(currentNode) {
+                    nodeMotion(shownNode[0], currentNode, nextMotionId()).also { shownNode[0] = currentNode }
+                }
+                val boardMotion = if (editing != null) editing.motion else reviewMotion
                 val senteHand = editing?.senteHand ?: currentNode.senteHand
                 val goteHand = editing?.goteHand ?: currentNode.goteHand
                 val currentPlayer = editing?.turn ?: currentNode.currentPlayer
@@ -812,8 +818,12 @@ class MainActivity : ComponentActivity() {
                 var boardBoxCoords by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
                 val handPieceCoords = remember { mutableStateMapOf<Pair<Player, PieceType>, androidx.compose.ui.layout.LayoutCoordinates>() }
                 val onBoardBoxPositioned: (androidx.compose.ui.layout.LayoutCoordinates) -> Unit = { boardBoxCoords = it }
+                // 局面編集で持ち駒・ゴミ箱から盤へ駒を飛ばすための、最後に見えていた画面上の範囲
+                val handPieceRects = remember { mutableStateMapOf<Pair<Player, PieceType>, androidx.compose.ui.geometry.Rect>() }
+                var trashRect by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
                 val onHandPiecePositioned: (Player, PieceType, androidx.compose.ui.layout.LayoutCoordinates) -> Unit =
-                    { p, t, c -> handPieceCoords[Pair(p, t)] = c }
+                    { p, t, c -> handPieceCoords[Pair(p, t)] = c; if (c.isAttached) handPieceRects[Pair(p, t)] = c.boundsInWindow() }
+                val editMotionProgress = rememberMotionProgress(boardMotion)
                 // 盤・持ち駒を含むエリアのスクロール位置。DropMoveArrowOverlay はこのエリアの
                 // 外側（画面全体オーバーレイ）にあるため、描画フェーズでスクロール量を読ませて
                 // スクロールのたびに矢印の位置を再計算させる。
@@ -877,7 +887,7 @@ class MainActivity : ComponentActivity() {
                         if (editing != null) 0 else currentNode.pvColorIndex, if (editing != null) emptyList() else moveArrows, onBoardBoxPositioned,
                         markedSquares = editing?.uncertain?.toSet() ?: emptySet(),
                         ghostPieces = editing?.guesses?.toMap() ?: emptyMap(),
-                        motion = editing?.motion)
+                        motion = boardMotion, motionProgress = editMotionProgress)
                 }
 
                 // レイアウトは3種類:
@@ -1162,7 +1172,7 @@ class MainActivity : ComponentActivity() {
                                 Column(modifier = Modifier.height(boardHeightForWidth(boardWidth, extraHeight)), verticalArrangement = Arrangement.SpaceBetween) {
                                     MenuButton(Modifier.padding(top = 4.dp)) { showMenu = true }
                                     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                                        if (editing != null) TrashButton(editing)
+                                        if (editing != null) TrashButton(editing, Modifier.onGloballyPositioned { trashRect = it.boundsInWindow() })
                                         FlipButton { isBoardFlipped = !isBoardFlipped }
                                     }
                                 }
@@ -1249,7 +1259,7 @@ class MainActivity : ComponentActivity() {
                                     playerSection(botP, true)
                                     Row(Modifier.align(Alignment.TopStart).padding(start = 8.dp, top = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                         FlipButton { isBoardFlipped = !isBoardFlipped }
-                                        if (editing != null) TrashButton(editing)
+                                        if (editing != null) TrashButton(editing, Modifier.onGloballyPositioned { trashRect = it.boundsInWindow() })
                                     }
                                 }
                                 Column(modifier = Modifier.padding(8.dp)) { pvCards() }
@@ -1279,6 +1289,16 @@ class MainActivity : ComponentActivity() {
 
                 // 局面編集: 駒の右隣りに出す成・不成・逆向きのポップアップ
                 editing?.let { EditPiecePopup(it, boardBoxCoords) }
+                EditFlyOverlay(
+                    motion = boardMotion, progress = editMotionProgress, boardCoords = boardBoxCoords,
+                    sourceRect = { src, piece ->
+                        when (src) {
+                            is MotionSource.Hand -> handPieceRects[Pair(src.player, piece.type)]
+                            MotionSource.Trash -> trashRect
+                        }
+                    },
+                    isFlipped = isBoardFlipped, modifier = Modifier.fillMaxSize()
+                )
 
                 // エンジン準備完了の通知 (約1秒)。クリック系の Modifier を付けないので
                 // タッチイベントは下の画面にそのまま届く

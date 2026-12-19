@@ -122,7 +122,6 @@
     <string name="edit_unpromote">Unpromote</string>
     <string name="edit_reverse">Reverse</string>
     <string name="edit_trash">Trash</string>
-    <string name="edit_trash_restore">Restore a discarded piece</string>
     <string name="edit_sente_turn">▲ Black</string>
     <string name="edit_gote_turn">△ White</string>
     <string name="edit_initial">Initial</string>
