@@ -1,3 +1,7 @@
-- KIF files that start from a mid-game position (such as Shogi Wars Sprint games) now load correctly
-- The winner is now judged correctly in KIF files where White moves first (handicap games and positions with White to move)
-- In the game tree, a fling now stops at the top or bottom edge, and releasing while the tree is stretched springs it back right away
+- New position editor: choose "Edit position" in the menu to move pieces freely
+  Buttons beside a piece promote, unpromote or reverse it
+  Tap the trash to bring back pieces you threw away
+  Undo as many steps as you like
+  Editing a game with moves adds a branch; a new position is saved to the history
+- A scroll-down button appears while more menu items are below
+- The menu icon now has three lines, and Settings is at the bottom of the menu
