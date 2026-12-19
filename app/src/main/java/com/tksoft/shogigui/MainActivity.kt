@@ -16,6 +16,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -930,7 +931,11 @@ class MainActivity : ComponentActivity() {
 
                 Box(modifier = Modifier.fillMaxSize()) {
                 Scaffold(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize()
+                        // 局面編集中に、盤・駒台・ボタンのない所をタップすると、選んでいる駒の選択をやめる
+                        .then(if (editing != null) Modifier.clickable(interactionSource = null, indication = null) {
+                            editing.selection = null; editing.popupSquare = null
+                        } else Modifier),
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
                     bottomBar = {
                         if (!showMaximized && !sidePanel) Surface(
