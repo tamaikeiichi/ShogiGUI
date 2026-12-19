@@ -51,4 +51,16 @@ class PositionEditSwapTest {
         // 一度に何手も飛んだときは動かさない
         assertEquals(null, nodeMotion(null, next, 3))
     }
+
+    @Test fun brokenMoveListIsNotSentToTheEngine() {
+        val root = KifuNode(createInitialBoard(), emptyMap(), emptyMap(), Player.SENTE)
+        // 先手番なのに後手の歩が動いている (開始局面が失われた棋譜)
+        val pawn = root.board[2 to 3]!!
+        val bad = KifuNode(root.board - (2 to 3) + ((3 to 3) to pawn), emptyMap(), emptyMap(), Player.GOTE,
+            parent = root, lastFrom = 2 to 3, lastTo = 3 to 3)
+        assertEquals(null, buildPositionCommand(root, bad))
+        val good = KifuNode(root.board - (6 to 2) + ((5 to 2) to root.board[6 to 2]!!), emptyMap(), emptyMap(), Player.GOTE,
+            parent = root, lastFrom = 6 to 2, lastTo = 5 to 2)
+        assert(buildPositionCommand(root, good)!!.endsWith("moves 7g7f"))
+    }
 }

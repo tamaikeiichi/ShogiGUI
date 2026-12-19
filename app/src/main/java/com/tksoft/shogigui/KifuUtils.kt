@@ -1361,6 +1361,22 @@ fun nodeToUsiMove(parent: KifuNode, child: KifuNode): String? {
     }
 }
 
+// parent から child への 1 手が、手番の側の駒を動かす (打つ) 手で、二歩でもないか
+fun isPlausibleStep(parent: KifuNode, child: KifuNode): Boolean {
+    val to = child.lastTo ?: return false
+    val player = parent.currentPlayer
+    if (parent.board[to]?.owner == player) return false
+    val moved = child.board[to] ?: return false
+    if (moved.owner != player) return false
+    val from = child.lastFrom
+    if (from != null) return parent.board[from]?.owner == player
+    if (moved.type == PieceType.PAWN) {
+        val twoPawns = parent.board.any { (pos, pc) -> pos.second == to.second && pc.owner == player && pc.type == PieceType.PAWN && !pc.isPromoted }
+        if (twoPawns) return false
+    }
+    return true
+}
+
 // rootNode から currentNode までの指し手列を使った position コマンドを生成する
 fun buildPositionCommand(rootNode: KifuNode, currentNode: KifuNode): String? {
     val path = mutableListOf<KifuNode>()
@@ -1376,6 +1392,9 @@ fun buildPositionCommand(rootNode: KifuNode, currentNode: KifuNode): String? {
 
     val moves = mutableListOf<String>()
     for (i in start + 1 until path.size) {
+        // 手番でない側の手・二歩など、エンジンが受け付けない手が手順にあれば (壊れた棋譜)、
+        // 手順は送らない (呼び出し側が今の局面だけを送る)。送るとエンジンがエラーで落ち続ける
+        if (!isPlausibleStep(path[i - 1], path[i])) return null
         moves.add(nodeToUsiMove(path[i - 1], path[i]) ?: return null)
     }
     return "position sfen $rootSfen" + if (moves.isEmpty()) "" else " moves ${moves.joinToString(" ")}"
