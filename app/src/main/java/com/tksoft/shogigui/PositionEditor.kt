@@ -98,6 +98,11 @@ class PositionEditState(val start: KifuNode, recognized: RecognizedBoard? = null
     private val startSfen = sfen()
     // 画像から読み取った局面を編集しているか。そのときは完了すると、今の棋譜とは別の新しい棋譜になる
     val fromImage = recognized != null
+    // 詰将棋として読んだか (学習用の見本に残す)
+    val tsume = recognized?.tsume == true
+    // 読み取った直後の局面 (学習用の見本に、直した局面と並べて残す)
+    var recognizedSfen: String? = null
+        private set
     // 画像から読み取った対局者名。完了すると新しい棋譜の名前になる
     var senteName by mutableStateOf(recognized?.senteName)
     var goteName by mutableStateOf(recognized?.goteName)
@@ -127,6 +132,7 @@ class PositionEditState(val start: KifuNode, recognized: RecognizedBoard? = null
             }
             uncertain.addAll(recognized.uncertainSquares())
             guesses.putAll(recognized.guesses)
+            recognizedSfen = sfen()
         }
     }
 
@@ -180,7 +186,8 @@ class PositionEditState(val start: KifuNode, recognized: RecognizedBoard? = null
     }
 
     // マスをタップした。選んだ駒を空いたマスに置くと、そのマスに成・不成・逆向きのポップアップを出す。
-    // 選んでいる駒をもう一度タップしてもポップアップを出す。駒のあるマスをタップするとその駒を選ぶ
+    // 選んでいる駒をもう一度タップしてもポップアップを出す。駒のあるマスをタップするとその駒を選び、
+    // 駒を選んでいるときに別の駒をタップすると入れ替える
     fun onSquareTap(pos: Pair<Int, Int>) = recording {
         popupSquare = null
         uncertain.remove(pos)
@@ -196,7 +203,28 @@ class PositionEditState(val start: KifuNode, recognized: RecognizedBoard? = null
         if (sel is EditSelection.Square && sel.pos == pos) {
             selection = null; popupSquare = pos; return@recording
         }
-        if (occupant != null) { selection = EditSelection.Square(pos); return@recording }
+        if (occupant != null) {
+            // 駒を選んでいるときに別の駒をタップしたら、2 つを入れ替える。
+            // 持ち駒やゴミ箱の駒を選んでいたら、タップした駒はその駒台やゴミ箱へ移る (玉は駒台へ置けないので選び直す)
+            when (sel) {
+                is EditSelection.Square -> board[sel.pos]?.let { p ->
+                    board = board + (sel.pos to occupant) + (pos to p)
+                    selection = null; return@recording
+                }
+                is EditSelection.Hand -> if (occupant.type != PieceType.KING && takeFromHand(sel.player, sel.type)) {
+                    addToHand(sel.player, occupant.type)
+                    board = board + (pos to Piece(sel.type, sel.player))
+                    selection = null; popupSquare = pos; return@recording
+                }
+                is EditSelection.Trash -> trash.getOrNull(sel.index)?.let { p ->
+                    trash[sel.index] = occupant
+                    board = board + (pos to p)
+                    selection = null; popupSquare = pos; return@recording
+                }
+                null -> {}
+            }
+            selection = EditSelection.Square(pos); return@recording
+        }
         when (sel) {
             null -> {}
             is EditSelection.Square -> board[sel.pos]?.let { p ->

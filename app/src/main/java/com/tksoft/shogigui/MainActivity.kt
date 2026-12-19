@@ -714,6 +714,15 @@ class MainActivity : ComponentActivity() {
                         resetKey++
                         saveKifu(node)
                     } else if (st != null && (st.isChanged || st.fromImage)) {
+                        // 画像から読み込んだ局面なら、写真と直した局面を学習用の見本に残す (デバッグ版だけ)
+                        val sampleBitmap = lastImportBitmap
+                        if (st.fromImage && sampleBitmap != null && TrainingSamples.enabled(this@MainActivity)) {
+                            val corners = importCorners; val fromGote = importFromGote
+                            val recognized = st.recognizedSfen; val corrected = st.sfen(); val tsume = st.tsume
+                            coroutineScope.launch(Dispatchers.IO) {
+                                TrainingSamples.save(this@MainActivity, sampleBitmap, corners, fromGote, tsume, recognized, corrected)
+                            }
+                        }
                         val root = st.toRootNode()
                         senteName = st.senteName ?: senteColorName; goteName = st.goteName ?: goteColorName; gameResult = ""
                         historyId = null; gameDate = null

@@ -100,13 +100,22 @@ def main():
     ap.add_argument("--train", default=os.path.join(HERE, "data/train.npz"))
     ap.add_argument("--val", default=os.path.join(HERE, "data/val.npz"))
     ap.add_argument("--epochs", type=int, default=20)
+    # スマホで撮って直した写真のマス (real.py で作る)。数が少ないので何倍かに増やして混ぜる
+    ap.add_argument("--extra", default=None)
+    ap.add_argument("--extra-repeat", type=int, default=5)
     ap.add_argument("--out", default=os.path.join(REPO, "app/src/main/assets/board_cnn.weights"))
     ap.add_argument("--checkpoint", default=os.path.join(HERE, "data/model.pt"))
     a = ap.parse_args()
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     tr, va = np.load(a.train), np.load(a.val)
-    xt = torch.from_numpy(tr["x"]).to(dev)
-    yt = torch.from_numpy(tr["y"]).to(dev)
+    x_all, y_all = tr["x"], tr["y"]
+    if a.extra and os.path.exists(a.extra):
+        ex = np.load(a.extra)
+        x_all = np.concatenate([x_all] + [ex["x"]] * a.extra_repeat)
+        y_all = np.concatenate([y_all] + [ex["y"]] * a.extra_repeat)
+        print("extra", a.extra, len(ex["y"]), "x", a.extra_repeat, flush=True)
+    xt = torch.from_numpy(x_all).to(dev)
+    yt = torch.from_numpy(y_all).to(dev)
     model = Net().to(dev)
     opt = torch.optim.AdamW(model.parameters(), lr=2e-3, weight_decay=1e-4)
     steps = a.epochs * ((len(xt) + 255) // 256)
