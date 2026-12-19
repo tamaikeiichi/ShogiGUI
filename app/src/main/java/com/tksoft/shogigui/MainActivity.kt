@@ -2339,9 +2339,19 @@ private fun FullScreenMenu(onClose: () -> Unit, content: @Composable ColumnScope
                     exit = androidx.compose.animation.scaleOut(targetScale = 0.4f) + androidx.compose.animation.fadeOut(),
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp)
                 ) {
+                    // 出ている間は、ときどき下へ跳ねてバネで戻る動きを繰り返し、下に続きがあることを知らせる
+                    val hop = remember { androidx.compose.animation.core.Animatable(0f) }
+                    LaunchedEffect(Unit) {
+                        kotlinx.coroutines.delay(500)
+                        while (true) {
+                            hop.animateTo(12f, androidx.compose.animation.core.tween(160))
+                            hop.animateTo(0f, androidx.compose.animation.core.spring(dampingRatio = 0.25f, stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow))
+                            kotlinx.coroutines.delay(1200)
+                        }
+                    }
                     FilledTonalIconButton(
                         onClick = { scope.launch { scroll.animateScrollTo(scroll.maxValue) } },
-                        modifier = Modifier.size(48.dp)
+                        modifier = Modifier.offset { androidx.compose.ui.unit.IntOffset(0, hop.value.dp.roundToPx()) }.size(48.dp)
                     ) { Icon(Icons.Default.KeyboardArrowDown, contentDescription = stringResource(R.string.menu_scroll_more)) }
                 }
             }
