@@ -300,8 +300,12 @@ object BoardRecognizer {
 
     // マスごとの確率から盤を決める。玉が多すぎるなど、ありえない読み取りは確からしさの順に直す
     fun decode(probs: Array<Array<FloatArray>>): RecognizedBoard {
-        // 盤の中は空きか駒のどれか。「駒ではないもの」や数は空きとして扱う
-        val choice = Array(9) { r -> IntArray(9) { c -> (0..28).maxBy { probs[r][c][it] } } }
+        // 盤の中は空きか駒のどれか。「駒ではないもの」(盤の模様など) や数と読んだマスは空きにする
+        val choice = Array(9) { r -> IntArray(9) { c ->
+            val p = probs[r][c]
+            val best = p.indices.maxBy { p[it] }
+            if (best > 28) 0 else best
+        } }
         // 自信のない駒も一番ありそうな駒のまま置く (確からしさが低いので「?」が付く)。
         // 撮った写真で確かめると、自信のない駒を空きにするより、そのまま置く方が正しいマスが多かった
         val unsure = Array(9) { BooleanArray(9) }
@@ -357,7 +361,10 @@ object BoardRecognizer {
         for (r in 0 until 9) for (c in 0 until 9) {
             pieceOf(choice[r][c])?.let { board[Pair(r, c)] = it }
             // 数の上限で変えたマスは見直してほしいので、確からしさを 0 にして「?」を付ける
-            conf[r][c] = if (unsure[r][c]) 0f else probs[r][c][choice[r][c]]
+            // 空きの確からしさは、空き・駒ではないもの・数を合わせたもの
+            conf[r][c] = if (unsure[r][c]) 0f
+                else if (choice[r][c] == 0) probs[r][c].withIndex().filter { (k, _) -> k == 0 || k > 28 }.sumOf { it.value.toDouble() }.toFloat()
+                else probs[r][c][choice[r][c]]
         }
         // 空きにしたマスで、駒の候補がある程度ありそうなら、半透明の候補として残す
         val guesses = mutableMapOf<Pair<Int, Int>, Piece>()

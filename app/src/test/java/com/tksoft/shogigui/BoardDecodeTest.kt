@@ -41,6 +41,15 @@ class BoardDecodeTest {
         assertTrue((7 to 4) in rec.uncertainSquares())
     }
 
+    @Test fun notAPieceIsEmpty() {
+        // 盤の模様を「駒ではないもの」(0.9) と読み、駒の中では龍が一番 (0.02) だった: 空きで、見直しも要らない
+        val p = Array(9) { Array(9) { FloatArray(38) { if (it == 0) 1f else 0f } } }
+        p[3][3].fill(0f); p[3][3][29] = 0.9f; p[3][3][9] = 0.02f; p[3][3][0] = 0.08f
+        val rec = BoardRecognizer.decode(p)
+        assertTrue(rec.board.isEmpty())
+        assertTrue(rec.uncertainSquares().isEmpty())
+    }
+
     @Test fun atMostFortyPieces() {
         // 歩を 9 筋に 2 枚ずつ (二歩にならないよう先手と後手)、他も種類の上限まで並べると 40 枚を超える
         val kinds = listOf(8, 22, 3, 17, 2, 16, 4, 18, 5, 19, 6, 20, 7, 21, 1, 15)
