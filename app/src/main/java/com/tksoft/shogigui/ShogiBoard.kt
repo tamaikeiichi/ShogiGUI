@@ -66,7 +66,6 @@ enum class Player {
 data class Piece(val type: PieceType, val owner: Player, val isPromoted: Boolean = false)
 
 val shogiFont = FontFamily(Font(R.font.notoserif))
-    // FontFamily(Font(R.font.aoyagireisyosimo_ttf_2_01))
 
 @Composable
 fun ShogiBoard(
