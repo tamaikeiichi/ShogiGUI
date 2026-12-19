@@ -643,9 +643,12 @@ class MainActivity : ComponentActivity() {
                         senteName = senteColorName; goteName = goteColorName; gameResult = ""
                         historyId = null; gameDate = null
                         analysisHistory.clear(); analysisUsiHistory.clear()
+                        // 編集した局面は、まだ1手も指していなくても新しい棋譜として「過去の棋譜」に保存する
+                        val newId = KifuHistoryManager.newId()
+                        historyId = newId
                         prefs.edit()
                             .remove("sente_name").remove("gote_name").remove("game_result")
-                            .remove("game_date").remove("history_id")
+                            .remove("game_date").putString("history_id", newId)
                             .apply()
                         currentNode = root
                         resetKey++
