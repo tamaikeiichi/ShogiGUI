@@ -115,20 +115,75 @@ def read_cells(model, img, box):
     return p.argmax(1).reshape(9, 9)
 
 
+def apply_h(c, x, y):
+    a, b, cc, d, e, f, g, h = c
+    w = g * x + h * y + 1
+    return (a * x + b * y + cc) / w, (d * x + e * y + f) / w
+
+
+def photograph(img, box, rng):
+    """盤を斜めから撮った写真のようにする。返り値は画像と、盤の四隅 (左上・右上・右下・左下) の写った位置"""
+    W, H = img.size
+    k = 0.12
+    inp = [(0, 0), (W, 0), (W, H), (0, H)]
+    out = [(x + rng.uniform(-k, k) * W, y + rng.uniform(-k, k) * H) for x, y in inp]
+    minx, miny = min(p[0] for p in out), min(p[1] for p in out)
+    out = [(x - minx, y - miny) for x, y in out]
+    OW, OH = int(max(p[0] for p in out)) + 1, int(max(p[1] for p in out)) + 1
+    inv = gen.perspective_coeffs(out, inp)   # 出力 -> 入力 (PIL の transform 用)
+    fwd = gen.perspective_coeffs(inp, out)   # 入力 -> 出力 (盤の四隅を写す)
+    photo = img.transform((OW, OH), Image.PERSPECTIVE, inv, Image.BICUBIC, fillcolor=(120, 110, 100))
+    l, t, r, b = box
+    corners = [apply_h(fwd, x, y) for x, y in [(l, t), (r, t), (r, b), (l, b)]]
+    a = np.asarray(photo, dtype=np.float32)
+    yy, xx = np.mgrid[0:OH, 0:OW]
+    ang = rng.uniform(0, 6.3)
+    grad = 1 + rng.uniform(-0.4, 0.1) * ((xx / OW - 0.5) * np.cos(ang) + (yy / OH - 0.5) * np.sin(ang)) * 2
+    a = a * grad[..., None] * np.array([rng.uniform(0.9, 1.1), 1, rng.uniform(0.85, 1.05)])
+    photo = Image.fromarray(np.clip(a, 0, 255).astype(np.uint8))
+    from PIL import ImageFilter
+    photo = photo.filter(ImageFilter.GaussianBlur(rng.uniform(0.3, 1.5)))
+    return photo, corners
+
+
+def read_warped(model, img, corners):
+    """アプリと同じく、四隅から盤を真上から見た正方形に直してから 81 マスに切る"""
+    size = CELL * 9
+    sq = [(0, 0), (size, 0), (size, size), (0, size)]
+    inv = gen.perspective_coeffs(sq, corners)
+    flat = img.transform((size, size), Image.PERSPECTIVE, inv, Image.BILINEAR, fillcolor=(255, 255, 255))
+    g = np.asarray(flat.convert("L"))
+    cells = [g[r * CELL:(r + 1) * CELL, c * CELL:(c + 1) * CELL] for r in range(9) for c in range(9)]
+    with torch.no_grad():
+        p = torch.softmax(model(normalize(torch.from_numpy(np.stack(cells)).unsqueeze(1))), 1).numpy()
+    return p.argmax(1).reshape(9, 9)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--count", type=int, default=50)
     ap.add_argument("--seed", type=int, default=777)
     ap.add_argument("--save")
+    ap.add_argument("--photo", action="store_true", help="斜めから撮った写真にして、正しい四隅で読み取る")
+    ap.add_argument("--model", default=os.path.join(gen.HERE, "data/model.pt"))
     a = ap.parse_args()
     gen.init_worker()
     model = Net()
-    model.load_state_dict(torch.load(os.path.join(gen.HERE, "data/model.pt"), map_location="cpu"))
+    model.load_state_dict(torch.load(a.model, map_location="cpu"))
     model.eval()
     located = perfect = 0
     squares = wrong_sq = 0
     for i in range(a.count):
         img, truth, box = render_board(a.seed * 1000 + i)
+        if a.photo:
+            photo, corners = photograph(img, box, random.Random(i))
+            got = read_warped(model, photo, corners)
+            wrong = int((got != truth).sum())
+            squares += 81; wrong_sq += wrong; perfect += wrong == 0; located += 1
+            if a.save and wrong:
+                os.makedirs(a.save, exist_ok=True)
+                photo.save(os.path.join(a.save, f"photo{i}.png"))
+            continue
         found = locate(img)
         cw = (box[2] - box[0]) / 9
         ok = found is not None and max(abs(f - t) for f, t in zip(found, box)) < cw * 0.25
