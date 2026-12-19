@@ -184,4 +184,6 @@ fun RecognizedBoard.rotated(): RecognizedBoard = RecognizedBoard(
     },
     senteHand = goteHand,
     goteHand = senteHand,
+    senteName = goteName,
+    goteName = senteName,
 )

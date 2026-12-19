@@ -4,6 +4,8 @@ plugins {
 }
 
 android {
+    // 文字認識の学習データは圧縮せずに入れる (そのままの大きさでファイルへ書き出せるように)
+    androidResources { noCompress += "traineddata" }
     namespace = "com.tksoft.shogigui"
     compileSdk {
         version = release(36) {
@@ -112,6 +114,8 @@ dependencies {
     implementation("androidx.camera:camera-camera2:1.5.1")
     implementation("androidx.camera:camera-lifecycle:1.5.1")
     implementation("androidx.camera:camera-view:1.5.1")
+    // 画像から対局者名を読む (Apache 2.0)
+    implementation("cz.adaptech.tesseract4android:tesseract4android:4.8.0")
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)

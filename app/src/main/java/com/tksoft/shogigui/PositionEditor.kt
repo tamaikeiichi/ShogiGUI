@@ -98,6 +98,9 @@ class PositionEditState(val start: KifuNode, recognized: RecognizedBoard? = null
     private val startSfen = sfen()
     // 画像から読み取った局面を編集しているか。そのときは完了すると、今の棋譜とは別の新しい棋譜になる
     val fromImage = recognized != null
+    // 画像から読み取った対局者名。完了すると新しい棋譜の名前になる
+    var senteName by mutableStateOf(recognized?.senteName)
+    var goteName by mutableStateOf(recognized?.goteName)
     // 読み取りに自信がなく、見直してほしいマス。そのマスを触ると印を消す
     val uncertain = mutableStateListOf<Pair<Int, Int>>()
     // 「?」のマスに半透明で見せる駒の候補。タップするとゴミ箱 (詰将棋なら後手の持ち駒) から取って置く

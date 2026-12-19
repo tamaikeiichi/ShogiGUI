@@ -714,7 +714,7 @@ class MainActivity : ComponentActivity() {
                         saveKifu(node)
                     } else if (st != null && (st.isChanged || st.fromImage)) {
                         val root = st.toRootNode()
-                        senteName = senteColorName; goteName = goteColorName; gameResult = ""
+                        senteName = st.senteName ?: senteColorName; goteName = st.goteName ?: goteColorName; gameResult = ""
                         historyId = null; gameDate = null
                         analysisHistory.clear(); analysisUsiHistory.clear()
                         // 編集した局面は、まだ1手も指していなくても新しい棋譜として「過去の棋譜」に保存する
@@ -724,6 +724,9 @@ class MainActivity : ComponentActivity() {
                             .remove("sente_name").remove("gote_name").remove("game_result")
                             .remove("game_date").putString("history_id", newId)
                             .apply()
+                        // 画像から読み取った名前は残す
+                        st.senteName?.let { prefs.edit().putString("sente_name", it).apply() }
+                        st.goteName?.let { prefs.edit().putString("gote_name", it).apply() }
                         currentNode = root
                         resetKey++
                         saveKifu(root)
@@ -845,7 +848,10 @@ class MainActivity : ComponentActivity() {
                 val nameHeights = remember { mutableStateMapOf<Player, Int>() }
                 val playerSection: @Composable (Player, Boolean) -> Unit = { p, handOnTop ->
                     val isSente = p == Player.SENTE
-                    PlayerStatusSection(if (isSente) senteName else goteName, if (isSente) "▲" else "△", currentPlayer == p, if (isSente) senteHand else goteHand, if (editing != null) editing.selectedHand else selectedHandPiece, currentPlayer, isBoardFlipped, handOnTop = handOnTop, gameResult = if (editing != null) "" else gameResult, remainingMs = if (editing != null) null else if (isSente) currentNode.senteRemainingMs else currentNode.goteRemainingMs, onNameClick = { editingPlayerMark = if (isSente) "▲" else "△" }, onPiecePositioned = onHandPiecePositioned, handCellWidth = handCellWidth, onNameHeight = { nameHeights[p] = it },
+                    // 画像から読み取った局面を編集している間は、読み取った名前を見せる
+                    val shownName = if (editing?.fromImage == true) (if (isSente) editing.senteName ?: senteColorName else editing.goteName ?: goteColorName)
+                        else if (isSente) senteName else goteName
+                    PlayerStatusSection(shownName, if (isSente) "▲" else "△", currentPlayer == p, if (isSente) senteHand else goteHand, if (editing != null) editing.selectedHand else selectedHandPiece, currentPlayer, isBoardFlipped, handOnTop = handOnTop, gameResult = if (editing != null) "" else gameResult, remainingMs = if (editing != null) null else if (isSente) currentNode.senteRemainingMs else currentNode.goteRemainingMs, onNameClick = { editingPlayerMark = if (isSente) "▲" else "△" }, onPiecePositioned = onHandPiecePositioned, handCellWidth = handCellWidth, onNameHeight = { nameHeights[p] = it },
                         onEditTap = editing?.let { e -> { pl, t -> e.onHandTap(pl, t) } }) { if (isHumanTurn) { selectedHandPiece = it; selectedSquare = null } }
                 }
                 val board: @Composable (Modifier) -> Unit = { boardModifier ->
@@ -1554,8 +1560,9 @@ class MainActivity : ComponentActivity() {
                             coroutineScope.launch {
                                 val rec = withContext(Dispatchers.Default) {
                                     val hands = BoardRecognizer.recognizeHands(boardCnn.value, bmp, corners)
+                                    val names = PlayerNameReader.read(this@MainActivity, bmp, corners)
                                     BoardRecognizer.recognize(boardCnn.value, bmp, corners)
-                                        .copy(senteHand = hands.first, goteHand = hands.second)
+                                        .copy(senteHand = hands.first, goteHand = hands.second, senteName = names.first, goteName = names.second)
                                         .let { if (fromGote) it.rotated() else it }
                                         // 玉が 1 枚だけなら詰将棋とみなす (残りの駒は後手の持ち駒)。双玉なら実戦と同じ扱い
                                         .let { if (it.looksLikeTsume()) it.asTsume() else it }
@@ -1933,7 +1940,9 @@ class MainActivity : ComponentActivity() {
                 }
 
                 editingPlayerMark?.let { mark ->
-                    val currentName = if (mark == "▲") senteName else goteName
+                    val imageEdit = editState?.takeIf { it.fromImage }
+                    val currentName = if (imageEdit != null) (if (mark == "▲") imageEdit.senteName ?: "" else imageEdit.goteName ?: "")
+                        else if (mark == "▲") senteName else goteName
                     var editText by remember(mark) { mutableStateOf(currentName) }
                     AlertDialog(
                         onDismissRequest = { editingPlayerMark = null },
@@ -1947,14 +1956,18 @@ class MainActivity : ComponentActivity() {
                         },
                         confirmButton = {
                             TextButton(onClick = {
-                                if (mark == "▲") {
+                                if (imageEdit != null) {
+                                    // 読み取った名前を直す (局面編集を完了したときに棋譜の名前になる)
+                                    val n = editText.trim().ifEmpty { null }
+                                    if (mark == "▲") imageEdit.senteName = n else imageEdit.goteName = n
+                                } else if (mark == "▲") {
                                     senteName = editText
                                     prefs.edit().putString("sente_name", editText).apply()
                                 } else {
                                     goteName = editText
                                     prefs.edit().putString("gote_name", editText).apply()
                                 }
-                                saveKifu(currentNode)
+                                if (imageEdit == null) saveKifu(currentNode)
                                 editingPlayerMark = null
                             }) { Text("OK") }
                         },

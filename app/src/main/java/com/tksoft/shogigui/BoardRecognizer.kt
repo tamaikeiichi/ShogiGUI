@@ -135,6 +135,9 @@ data class RecognizedBoard(
     // 盤の外から読み取った持ち駒 (駒の向きで先手・後手を決める)
     val senteHand: Map<PieceType, Int> = emptyMap(),
     val goteHand: Map<PieceType, Int> = emptyMap(),
+    // 盤の外から読み取った対局者名 (読めなければ null)
+    val senteName: String? = null,
+    val goteName: String? = null,
 ) {
     // 詰将棋にする。玉は後手だけが持つので、盤上の玉は後手の玉にする (「王」は上下が同じ形で、向きでは分からない)。
     // 2 枚あれば確からしい方だけを残す
