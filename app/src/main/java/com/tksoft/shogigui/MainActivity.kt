@@ -287,6 +287,7 @@ class MainActivity : ComponentActivity() {
                 // 解析中に実戦の次の手（本譜で実際に指した手）を矢印で表示するか
                 var showNextMoveArrow by remember { mutableStateOf(prefs.getBoolean("show_next_move_arrow", true)) }
                 var showSettingsDialog by remember { mutableStateOf(false) }
+                var showLicenses by remember { mutableStateOf(false) }
                 var showHistoryDialog by remember { mutableStateOf(false) }
                 var selectedPvRank by remember { mutableStateOf<Int?>(null) }
                 var editingPlayerMark by remember { mutableStateOf<String?>(null) }
@@ -1510,14 +1511,19 @@ class MainActivity : ComponentActivity() {
                                 // 最大化しても盤が大きくならない画面ではグレーアウトする
                                 enabled = maximized || canMaximize,
                                 onClick = { maximized = !maximized; showMenu = false })
-                            // 設定は一番下に置く
                             MenuItem(Icons.Outlined.Settings,
                                 text = { Text(stringResource(R.string.menu_settings)) },
                                 onClick = { showSettingsDialog = true; showMenu = false })
+                            // 一番下は、アプリに入れているソフトウェアのライセンスの一覧
+                            MenuItem(Icons.Outlined.Info,
+                                text = { Text(stringResource(R.string.menu_licenses)) },
+                                onClick = { showLicenses = true; showMenu = false })
                     }
                     }
                 }
                 }
+
+                if (showLicenses) LicensesScreen(onDismiss = { showLicenses = false })
 
                 if (showCamera) {
                     androidx.activity.compose.BackHandler { showCamera = false }
