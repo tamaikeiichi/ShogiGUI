@@ -281,7 +281,7 @@ class MainActivity : ComponentActivity() {
                     onDispose { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
                 }
 
-                var analysisTimeMs by remember { mutableLongStateOf(prefs.getLong("analysis_time", 1000L)) }
+                var analysisTimeMs by remember { mutableLongStateOf(prefs.getLong("analysis_time", 150L)) }
                 var multiPvCount by remember { mutableIntStateOf(prefs.getInt("multi_pv", 3)) }
                 // 端末のコア数に合わせる（デフォルトは最大コア数 - 1）
                 val maxThreads = remember { Runtime.getRuntime().availableProcessors().coerceAtLeast(1) }
