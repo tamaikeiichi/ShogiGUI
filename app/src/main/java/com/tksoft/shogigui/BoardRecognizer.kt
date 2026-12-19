@@ -241,29 +241,22 @@ object BoardLocator {
         return result.map { (x, y) -> android.graphics.PointF(x / scale, y / scale) }
     }
 
-    // 行 (または列) ごとに、罫線らしい横 (縦) に長く続く線の長さ。線は背景より暗いか明るい細い帯として探す
+    // 行 (または列) ごとの罫線らしさ: 上下 (左右) 3 画素より暗い (明るい) 画素の数。
+    // 駒が罫線の上に重なって線が途切れていても数えられるよう、続いている長さではなく数で見る
     private fun lineScores(g: FloatArray, w: Int, h: Int, horizontal: Boolean): FloatArray {
         val n = if (horizontal) h else w
         val len = if (horizontal) w else h
         fun at(i: Int, j: Int) = if (horizontal) g[i * w + j] else g[j * w + i]
         val out = FloatArray(n)
-        // 罫線は縦横の線と交わるところで途切れて見えるので、4 画素までのすき間は続いているものとみなす
         for (i in 3 until n - 3) {
-            var bestDark = 0; var bestLight = 0
-            var startDark = -1; var lastDark = -10; var startLight = -1; var lastLight = -10
+            var dark = 0; var light = 0
             for (j in 0 until len) {
                 val v = at(i, j)
                 val a = at(i - 3, j); val b = at(i + 3, j)
-                if (minOf(a, b) - v > 18f) {
-                    if (j - lastDark > 4) startDark = j
-                    lastDark = j; bestDark = maxOf(bestDark, j - startDark + 1)
-                }
-                if (v - maxOf(a, b) > 18f) {
-                    if (j - lastLight > 4) startLight = j
-                    lastLight = j; bestLight = maxOf(bestLight, j - startLight + 1)
-                }
+                if (minOf(a, b) - v > 18f) dark++
+                if (v - maxOf(a, b) > 18f) light++
             }
-            out[i] = maxOf(bestDark, bestLight).toFloat()
+            out[i] = maxOf(dark, light).toFloat()
         }
         // 太い線では隣の行も反応するので、近くの最大値にそろえる
         return FloatArray(n) { i -> (maxOf(0, i - 1)..minOf(n - 1, i + 1)).maxOf { out[it] } }
@@ -275,9 +268,9 @@ object BoardLocator {
         // 細い線でも少しのずれで外さないよう、前後 2 画素の最大値で見る
         val near = FloatArray(n) { i -> (maxOf(0, i - 2)..minOf(n - 1, i + 2)).maxOf { score[it] } }
         var best = 0f; var bestO = 0f; var bestS = 0f
-        var s = shortSide / 14f
+        var s = shortSide / 30f
         while (s <= n / 9f) {
-            val need = s * 9 * 0.6f  // 盤の幅の 6 割以上続く線だけを数える
+            val need = s * 9 * 0.5f  // 盤の幅の半分以上が線になっている行だけを数える
             var o = 0f
             while (o + 9 * s < n) {
                 var total = 0f; var hits = 0
