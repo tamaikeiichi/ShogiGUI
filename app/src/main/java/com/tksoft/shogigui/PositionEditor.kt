@@ -106,10 +106,18 @@ class PositionEditState(val start: KifuNode, recognized: RecognizedBoard? = null
     init {
         if (recognized != null) {
             board = recognized.board; senteHand = emptyMap(); goteHand = emptyMap(); turn = Player.SENTE
-            val missing = BoardRecognizer.missingPieces(recognized.board)
+            val missing = BoardRecognizer.missingPieces(recognized.board).toMutableList()
+            // 読み取った持ち駒を、盤上にない駒の中から駒台へ置く (多すぎる分は捨てる)
+            fun take(hand: Map<PieceType, Int>): Map<PieceType, Int> = hand.mapValues { (type, n) ->
+                var got = 0
+                repeat(n) { val i = missing.indexOfFirst { it.type == type }; if (i >= 0) { missing.removeAt(i); got++ } }
+                got
+            }.filterValues { it > 0 }
+            senteHand = take(recognized.senteHand)
+            goteHand = take(recognized.goteHand)
             if (recognized.tsume) {
                 // 詰将棋: 盤上にない駒は全部後手の持ち駒 (先手の持ち駒は、そこから先手の駒台へ移す)
-                goteHand = missing.filter { it.type != PieceType.KING }.groupingBy { it.type }.eachCount()
+                missing.filter { it.type != PieceType.KING }.forEach { goteHand = goteHand + (it.type to (goteHand[it.type] ?: 0) + 1) }
             } else {
                 // 盤上にない駒は、持ち駒かどうか分からないのでゴミ箱に入れておく (駒台へ置ける)
                 trash.addAll(missing)

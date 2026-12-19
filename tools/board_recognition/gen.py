@@ -15,7 +15,7 @@ from multiprocessing import Pool
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-from common import CELL, CLASSES, KINDS, LABELS, NUM_CLASSES, class_index, rgb_to_input
+from common import CELL, CLASSES, KINDS, LABELS, NUM_CLASSES, class_index, rgb_to_input, OTHER, DIGIT0
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -202,6 +202,59 @@ def perspective_coeffs(dst, src):
     return np.linalg.solve(np.array(m, dtype=np.float64), b).tolist()
 
 
+# 駒ではない字 (対局者名・段位・ボタンの字など)。駒の字と数字 2..9 は入れない
+OTHER_TEXT = list("あいうえおかきくけこさしすせそたちつてなにぬねのはひふへほまみむめもやゆよらりるれろわをん"
+                  "アイウエオカキクケコサシスセソタチツテナニヌネノハヒフヘホマミムメモヤユヨラリルレロワン"
+                  "田中山川藤原佐木村井上小林高橋伊渡辺加斎吉松清水森池谷石内段級名人竜王位聖棋将手番先後勝負時間持残分秒"
+                  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz01@#%&?!▲△▼▽●○■□☗☖・…：")
+
+
+def draw_other(img, st):
+    """真ん中のマスに、駒ではないもの (字・記号・駒の一部) を描く"""
+    d = ImageDraw.Draw(img)
+    r = random.random()
+    if r < 0.45:  # 1..4 字の文字列
+        txt = "".join(random.choice(OTHER_TEXT) for _ in range(random.randint(1, 4)))
+        f = font(st["font"], S * random.uniform(0.2, 0.7))
+        d.text((S * 1.5 + random.uniform(-S * 0.3, S * 0.3), S * 1.5 + random.uniform(-S * 0.2, S * 0.2)), txt,
+               font=f, fill=st["text"], anchor="mm")
+    elif r < 0.8:  # 駒が半分ほどずれて写る (持ち駒を探す窓が駒の間に来たとき)
+        dx, dy = random.choice([-1, 1]) * S * random.uniform(0.4, 0.65), random.uniform(-0.3, 0.3) * S
+        if random.random() < 0.5:
+            dx, dy = dy, dx
+        draw_piece(img, S * 1.5 + dx, S * 1.5 + dy, random_kind(), random.random() < 0.5, st)
+    else:  # 丸や四角などの図形 (アイコン・時計など)
+        c = st["text"]
+        x0, y0 = S * random.uniform(1.1, 1.4), S * random.uniform(1.1, 1.4)
+        x1, y1 = x0 + S * random.uniform(0.2, 0.5), y0 + S * random.uniform(0.2, 0.5)
+        if random.random() < 0.5:
+            d.ellipse([x0, y0, x1, y1], outline=c, width=random.randint(1, 4))
+        else:
+            d.rectangle([x0, y0, x1, y1], fill=c if random.random() < 0.5 else None, outline=c, width=2)
+
+
+KANJI_DIGITS = "二三四五六七八九"
+
+
+def draw_digit(img, cx, cy, n, st):
+    """持ち駒の数を描く (「2」「二」、丸の中の数など)。後手の駒台では逆さまのこともある"""
+    layer = Image.new("RGBA", (S * 2, S * 2), (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    txt = str(n) if random.random() < 0.65 else KANJI_DIGITS[n - 2]
+    size = S * random.uniform(0.25, 0.6)
+    color = st["text"]
+    if random.random() < 0.25:  # 丸の中に白い字
+        r = size * 0.75
+        d.ellipse([S - r, S - r, S + r, S + r], fill=color)
+        color = st["bg"]
+    d.text((S, S), txt, font=font(st["font"], size), fill=color, anchor="mm")
+    # 逆さまの 6 と 9 は見分けられないので、その 2 つは回さない
+    flip = random.random() < 0.3 and txt not in ("6", "9")
+    angle = (180 if flip else 0) + random.uniform(-5, 5)
+    layer = layer.rotate(angle, resample=Image.BICUBIC, center=(S, S))
+    img.alpha_composite(layer, (int(cx - S + random.uniform(-S * 0.15, S * 0.15)), int(cy - S + random.uniform(-S * 0.15, S * 0.15))))
+
+
 def random_kind():
     # 盤上に多い駒ほど出やすくする (歩・と)。空きマスは別に出す
     return random.choices(KINDS, [2, 3, 3, 4, 4, 4, 4, 8, 3, 3, 2, 2, 2, 4])[0]
@@ -229,20 +282,32 @@ def sample(seed):
     if random.random() < 0.15:
         hl = random.choice([(150, 200, 255), (255, 230, 120), (255, 180, 160), (200, 230, 170), (230, 200, 150)])
         d.rectangle([S, S, 2 * S, 2 * S], fill=hl)
-    for i in range(4):
+    # 盤の外 (駒台・持ち駒の欄) のように罫線のない所も学ぶ
+    grid = random.random() >= 0.25
+    for i in range(4) if grid else []:
         p = i * S
         d.line([(p, 0), (p, 3 * S)], fill=st["line"], width=st["line_w"])
         d.line([(0, p), (3 * S, p)], fill=st["line"], width=st["line_w"])
     # 星 (4つ角の点) をときどき
-    if random.random() < 0.3:
+    if grid and random.random() < 0.3:
         for x, y in [(S, S), (2 * S, S), (S, 2 * S), (2 * S, 2 * S)]:
             r = random.randint(2, 5)
             d.ellipse([x - r, y - r, x + r, y + r], fill=st["line"])
 
     label = 0
+    mode = random.choices(["piece", "other", "digit"], [0.8, 0.1, 0.1])[0]
     for gy in range(3):
         for gx in range(3):
             center = gx == 1 and gy == 1
+            if center and mode == "other":
+                draw_other(img, st)
+                label = OTHER
+                continue
+            if center and mode == "digit":
+                n = random.randint(2, 9)
+                draw_digit(img, S * 1.5, S * 1.5, n, st)
+                label = DIGIT0 + n - 2
+                continue
             if center:
                 if random.random() < 0.35:
                     continue

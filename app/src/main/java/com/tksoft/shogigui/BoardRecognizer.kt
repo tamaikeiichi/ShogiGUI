@@ -132,6 +132,9 @@ data class RecognizedBoard(
     val tsume: Boolean = false,
     // 自信がなくて空きにしたが、ある程度ありそうな駒。局面編集で半透明に見せ、タップすると置ける
     val guesses: Map<Pair<Int, Int>, Piece> = emptyMap(),
+    // 盤の外から読み取った持ち駒 (駒の向きで先手・後手を決める)
+    val senteHand: Map<PieceType, Int> = emptyMap(),
+    val goteHand: Map<PieceType, Int> = emptyMap(),
 ) {
     // 詰将棋にする。玉は後手だけが持つので、盤上の玉は後手の玉にする (「王」は上下が同じ形で、向きでは分からない)。
     // 2 枚あれば確からしい方だけを残す
@@ -163,8 +166,12 @@ object BoardRecognizer {
         PieceType.KNIGHT to true, PieceType.LANCE to true, PieceType.PAWN to true,
     )
 
+    // 29 = 駒ではないもの、30..37 = 持ち駒の数 2..9 (tools/board_recognition/common.py と同じ)
+    private const val OTHER = 29
+    private const val DIGIT0 = 30
+
     fun pieceOf(cls: Int): Piece? {
-        if (cls <= 0) return null
+        if (cls <= 0 || cls > 28) return null
         val k = (cls - 1) % 14
         val (type, promoted) = KINDS[k]
         return Piece(type, if (cls <= 14) Player.SENTE else Player.GOTE, promoted)
@@ -192,6 +199,87 @@ object BoardRecognizer {
         return decode(probsAll)
     }
 
+    // 盤の外 (上下左右) から持ち駒を探す。マスと同じくらいの窓を少しずつずらしながら読み、
+    // 駒と、その横の数 (「2」「二」など) を見つける。数がなければ、同じ駒が並んでいる枚数を数える。
+    // 先手か後手かは駒の向きで決める (後手の持ち駒は逆さまに描かれる)
+    fun recognizeHands(cnn: BoardCnn, bitmap: Bitmap, corners: List<android.graphics.PointF>): Pair<Map<PieceType, Int>, Map<PieceType, Int>> {
+        val l = corners.minOf { it.x }; val r = corners.maxOf { it.x }
+        val t = corners.minOf { it.y }; val b = corners.maxOf { it.y }
+        val cw = (r - l) / 9; val ch = (b - t) / 9
+        // 「駒ではないもの」と数を学んだモデルでないと、名前などの字を駒と見間違える
+        if (cw < 4 || ch < 4 || cnn.numClasses <= DIGIT0) return Pair(emptyMap(), emptyMap())
+        // 探す所: 盤の上下 (横長の持ち駒欄) と左右 (駒台)
+        val regions = listOf(
+            android.graphics.RectF(l - cw, t - 2.6f * ch, r + cw, t - 0.05f * ch),
+            android.graphics.RectF(l - cw, b + 0.05f * ch, r + cw, b + 2.6f * ch),
+            android.graphics.RectF(l - 3.5f * cw, t - ch, l - 0.05f * cw, b + ch),
+            android.graphics.RectF(r + 0.05f * cw, t - ch, r + 3.5f * cw, b + ch),
+        )
+        val win = cnn.cell
+        // 窓 1 つがマスの 0.9 倍になるよう縮める (持ち駒は盤の駒より少し小さく描かれることが多い)
+        val scale = win / (0.9f * cw)
+        val scaleY = win / (0.9f * ch)
+        val stride = win / 4
+        data class Hit(val x: Float, val y: Float, val cls: Int, val p: Float)
+        val hits = java.util.Collections.synchronizedList(mutableListOf<Hit>())
+        for (rg in regions) {
+            val x0 = rg.left.coerceIn(0f, bitmap.width.toFloat()); val x1 = rg.right.coerceIn(0f, bitmap.width.toFloat())
+            val y0 = rg.top.coerceIn(0f, bitmap.height.toFloat()); val y1 = rg.bottom.coerceIn(0f, bitmap.height.toFloat())
+            if (x1 - x0 < 0.8f * cw || y1 - y0 < 0.8f * ch) continue
+            val sw = ((x1 - x0) * scale).toInt(); val sh = ((y1 - y0) * scaleY).toInt()
+            if (sw < win || sh < win) continue
+            val crop = Bitmap.createBitmap(bitmap, x0.toInt(), y0.toInt(), (x1 - x0).toInt().coerceAtLeast(1), (y1 - y0).toInt().coerceAtLeast(1))
+            val small = Bitmap.createScaledBitmap(crop, sw, sh, true)
+            val px = IntArray(sw * sh)
+            small.getPixels(px, 0, sw, 0, 0, sw, sh)
+            val starts = (0..(sh - win) step stride).flatMap { yy -> (0..(sw - win) step stride).map { xx -> Pair(xx, yy) } }
+            java.util.stream.IntStream.range(0, starts.size).parallel().forEach { i ->
+                val (wx, wy) = starts[i]
+                val n = win * win
+                val input = FloatArray(n * cnn.channels)
+                var sum = 0f; var sq = 0f
+                for (y in 0 until win) for (x in 0 until win) {
+                    val p = px[(wy + y) * sw + wx + x]
+                    val red = p shr 16 and 0xff; val green = p shr 8 and 0xff; val blue = p and 0xff
+                    val g = (red * 299 + green * 587 + blue * 114) / 1000f
+                    input[y * win + x] = g
+                    if (cnn.channels > 1) input[n + y * win + x] = maxOf(0, red - green).toFloat()
+                    sum += g; sq += g * g
+                }
+                // 無地の所は読まない (速くするため)
+                val mean = sum / n
+                if (sq / n - mean * mean < 60f) return@forEach
+                val prob = cnn.classify(input)
+                val best = prob.indices.maxBy { prob[it] }
+                val isPiece = best in 1..28 && prob[best] >= 0.8f
+                val isDigit = best >= DIGIT0 && prob[best] >= 0.7f
+                if (isPiece || isDigit) {
+                    hits.add(Hit(x0 + (wx + win / 2f) / scale, y0 + (wy + win / 2f) / scaleY, best, prob[best]))
+                }
+            }
+        }
+        // 重なった窓は一番確かなものだけを残す
+        val kept = mutableListOf<Hit>()
+        for (h in hits.sortedByDescending { it.p }) {
+            if (kept.none { kotlin.math.abs(it.x - h.x) < 0.55f * cw && kotlin.math.abs(it.y - h.y) < 0.55f * ch }) kept.add(h)
+        }
+        val digits = kept.filter { it.cls >= DIGIT0 }.toMutableList()
+        val sente = mutableMapOf<PieceType, Int>(); val gote = mutableMapOf<PieceType, Int>()
+        for (h in kept.filter { it.cls in 1..28 }) {
+            val piece = pieceOf(h.cls) ?: continue
+            if (piece.type == PieceType.KING) continue
+            // 駒のすぐ横 (か下) の数がその駒の枚数
+            val d = digits.filter {
+                val dx = kotlin.math.abs(it.x - h.x); val dy = kotlin.math.abs(it.y - h.y)
+                (dx < 1.3f * cw && dy < 0.6f * ch) || (dx < 0.6f * cw && dy < 1.3f * ch)
+            }.minByOrNull { kotlin.math.hypot(it.x - h.x, it.y - h.y) }
+            val count = if (d != null) { digits.remove(d); d.cls - DIGIT0 + 2 } else 1
+            val hand = if (piece.owner == Player.SENTE) sente else gote
+            hand[piece.type] = (hand[piece.type] ?: 0) + count
+        }
+        return Pair(sente, gote)
+    }
+
     // 台形に写った盤を、真上から見た正方形 (size x size) に直す
     private fun warpBoard(bitmap: Bitmap, corners: List<android.graphics.PointF>, size: Int): Bitmap {
         val src = floatArrayOf(corners[0].x, corners[0].y, corners[1].x, corners[1].y, corners[2].x, corners[2].y, corners[3].x, corners[3].y)
@@ -208,7 +296,12 @@ object BoardRecognizer {
 
     // マスごとの確率から盤を決める。玉が多すぎるなど、ありえない読み取りは確からしさの順に直す
     fun decode(probs: Array<Array<FloatArray>>): RecognizedBoard {
-        val choice = Array(9) { r -> IntArray(9) { c -> probs[r][c].indices.maxBy { probs[r][c][it] } } }
+        // 盤の中は空きか駒のどれか。「駒ではないもの」や数は空きとして扱う
+        val choice = Array(9) { r -> IntArray(9) { c ->
+            val p = probs[r][c]
+            val best = p.indices.maxBy { p[it] }
+            if (best > 28) 0 else best
+        } }
         // 自信のない駒は空きマスにする。写真では木目や画面の縞を細い線の駒 (龍・成香など) と見間違えやすく、
         // 本当に駒があっても、空きにすれば盤上にない駒としてゴミ箱に入るので、置き直せば済む
         val unsure = Array(9) { BooleanArray(9) }
@@ -262,7 +355,7 @@ object BoardRecognizer {
         for (r in 0 until 9) for (c in 0 until 9) {
             if (choice[r][c] != 0 || conf[r][c] >= 0.6f) continue
             val p = probs[r][c]
-            val best = (1 until p.size).maxBy { p[it] }
+            val best = (1..28).maxBy { p[it] }
             if (p[best] >= GUESS_MIN) pieceOf(best)?.let { guesses[Pair(r, c)] = it }
         }
         return RecognizedBoard(board, conf, guesses = guesses)
@@ -282,8 +375,9 @@ object BoardRecognizer {
 
 // スクショや写真の中から盤 (9x9 の罫線) を探す。見つけた四隅は、ユーザーが指で直せる初めの位置になる
 object BoardLocator {
-    // 返り値: 左上・右上・右下・左下 (画像の座標)。見つからなければ画像の真ん中の正方形
-    fun locate(bitmap: Bitmap): List<android.graphics.PointF> = find(bitmap) ?: run {
+    // 返り値: 左上・右上・右下・左下 (画像の座標)。斜めの盤も探し、見つからなければまっすぐな盤を探し、
+    // それでもなければ画像の真ん中の正方形
+    fun locate(bitmap: Bitmap): List<android.graphics.PointF> = TiltedBoardLocator.find(bitmap) ?: find(bitmap) ?: run {
         val side = minOf(bitmap.width, bitmap.height) * 0.9f
         val l = (bitmap.width - side) / 2; val t = (bitmap.height - side) / 2
         listOf(l to t, l + side to t, l + side to t + side, l to t + side).map { (x, y) -> android.graphics.PointF(x, y) }

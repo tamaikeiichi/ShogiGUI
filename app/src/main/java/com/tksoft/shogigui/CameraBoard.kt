@@ -66,6 +66,9 @@ import java.util.concurrent.Executors
 fun CameraBoardScreen(
     onCaptured: (bitmap: Bitmap, corners: List<PointF>) -> Unit,
     onCancel: () -> Unit,
+    // 前に使ったときの拡大率。戻ってきたときに同じ拡大で始める
+    zoom: Float = 1f,
+    onZoomChanged: (Float) -> Unit = {},
 ) {
     val context = LocalContext.current
     var granted by remember {
@@ -84,7 +87,7 @@ fun CameraBoardScreen(
             modifier = Modifier.fillMaxWidth().padding(16.dp)
         )
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            if (granted) CameraWithGrid(onCaptured)
+            if (granted) CameraWithGrid(onCaptured, zoom, onZoomChanged)
         }
         Row(
             Modifier.fillMaxWidth().padding(16.dp),
@@ -103,7 +106,7 @@ fun CameraBoardScreen(
 // 映像の縦横比 (縦長に持ったとき 3:4) にそろえたプレビューと、見つけた枠
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun CameraWithGrid(onCaptured: (Bitmap, List<PointF>) -> Unit) {
+private fun CameraWithGrid(onCaptured: (Bitmap, List<PointF>) -> Unit, zoom: Float, onZoomChanged: (Float) -> Unit) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     // 見つけた枠の四隅 (映像の幅・高さに対する 0..1 の位置)。見つからなければ null
@@ -124,14 +127,19 @@ private fun CameraWithGrid(onCaptured: (Bitmap, List<PointF>) -> Unit) {
                 // 古い映像は捨てて、最新の 1 枚だけ盤を探す (小さく縮めて探すので速い)
                 val bmp = image.toUprightBitmap()
                 image.close()
-                val found = BoardLocator.find(bmp, maxSide = 480)
+                val found = TiltedBoardLocator.find(bmp, maxSide = 480) ?: BoardLocator.find(bmp, maxSide = 480)
                 grid = found?.map { PointF(it.x / bmp.width, it.y / bmp.height) }
             }
         }
     }
     DisposableEffect(lifecycleOwner) {
         controller.bindToLifecycle(lifecycleOwner)
-        onDispose { controller.unbind(); analysisExecutor.shutdown() }
+        // カメラの準備ができたら前の拡大率に戻し、それからは指で拡大するたびに覚えておく
+        controller.initializationFuture.addListener({
+            if (zoom > 1f) controller.setZoomRatio(zoom)
+            controller.zoomState.observe(lifecycleOwner) { onZoomChanged(it.zoomRatio) }
+        }, ContextCompat.getMainExecutor(context))
+        onDispose { controller.zoomState.removeObservers(lifecycleOwner); controller.unbind(); analysisExecutor.shutdown() }
     }
 
     Box(Modifier.fillMaxWidth().aspectRatio(3f / 4f)) {
@@ -172,7 +180,7 @@ private fun CameraWithGrid(onCaptured: (Bitmap, List<PointF>) -> Unit) {
                         val s = minOf(1f, 2000f / maxOf(raw.width, raw.height))
                         val bmp = if (s < 1f) Bitmap.createScaledBitmap(raw, (raw.width * s).toInt(), (raw.height * s).toInt(), true) else raw
                         // 撮った写真でもう一度探す。見つからなければ、直前の映像で見つけた枠を使う
-                        val corners = BoardLocator.find(bmp)
+                        val corners = TiltedBoardLocator.find(bmp) ?: BoardLocator.find(bmp)
                             ?: grid?.map { PointF(it.x * bmp.width, it.y * bmp.height) }
                             ?: BoardLocator.locate(bmp)
                         busy = false

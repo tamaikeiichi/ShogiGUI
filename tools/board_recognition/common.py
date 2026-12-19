@@ -10,8 +10,12 @@ PROMOTABLE = ["R", "B", "S", "N", "L", "P"]
 KINDS = BASE + ["+" + p for p in PROMOTABLE]  # 14 種類
 
 # 0 = 空きマス、1..14 = 先手の駒、15..28 = 後手の駒
-CLASSES = ["empty"] + ["b" + k for k in KINDS] + ["w" + k for k in KINDS]
-NUM_CLASSES = len(CLASSES)  # 29
+# 29 = 駒ではないもの (名前などの字・記号・駒の一部)、30..37 = 持ち駒の数 2..9 (「2」「二」など)。
+# 盤の外の持ち駒を探すときに、駒と数と、それ以外を見分けるのに使う
+OTHER = 29
+DIGIT0 = 30  # DIGIT0 + (n - 2) が数 n
+CLASSES = ["empty"] + ["b" + k for k in KINDS] + ["w" + k for k in KINDS] + ["other"] + [f"n{n}" for n in range(2, 10)]
+NUM_CLASSES = len(CLASSES)  # 38
 
 # 駒の字の書き方。アプリやサイトによって違う字を使うので、どれでも同じクラスになるよう学習する
 LABELS = {

@@ -641,6 +641,10 @@ class MainActivity : ComponentActivity() {
                 var lastImportBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
                 // カメラで盤を写す画面 (映像の中の盤の枠をその場で見せる)
                 var showCamera by remember { mutableStateOf(false) }
+                // 読み取る画像をカメラで撮ったか。そのときは枠を合わせる画面のキャンセルでカメラへ戻る
+                var importFromCamera by remember { mutableStateOf(false) }
+                // カメラの拡大率 (撮影画面に戻ったときに引き継ぐ)
+                var cameraZoom by remember { mutableFloatStateOf(1f) }
                 var importFromGote by remember { mutableStateOf(false) }
                 var importBusy by remember { mutableStateOf(false) }
                 val boardCnn = remember { lazy { BoardCnn(assets.open("board_cnn.weights")) } }
@@ -663,6 +667,7 @@ class MainActivity : ComponentActivity() {
                         } else {
                             importCorners = loaded.second
                             importFromGote = false
+                            importFromCamera = false
                             importBitmap = loaded.first
                         }
                     }
@@ -1513,16 +1518,30 @@ class MainActivity : ComponentActivity() {
                     CameraBoardScreen(
                         onCaptured = { bmp, corners ->
                             showCamera = false
+                            // 撮った写真をアプリのキャッシュにも残す (読み取りがうまくいかなかったときに確かめられるように)
+                            coroutineScope.launch(Dispatchers.IO) {
+                                runCatching {
+                                    val dir = java.io.File(cacheDir, "camera").apply { mkdirs() }
+                                    java.io.FileOutputStream(java.io.File(dir, "board.jpg")).use { bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, it) }
+                                }
+                            }
                             importCorners = corners
                             importFromGote = false
+                            importFromCamera = true
                             importBitmap = bmp
                         },
-                        onCancel = { showCamera = false }
+                        onCancel = { showCamera = false },
+                        zoom = cameraZoom,
+                        onZoomChanged = { cameraZoom = it }
                     )
                 }
 
                 importBitmap?.let { bmp ->
-                    androidx.activity.compose.BackHandler(enabled = !importBusy) { importBitmap = null }
+                    val cancelImport = {
+                        importBitmap = null
+                        if (importFromCamera) showCamera = true
+                    }
+                    androidx.activity.compose.BackHandler(enabled = !importBusy) { cancelImport() }
                     BoardImportScreen(
                         bitmap = bmp,
                         initialCorners = importCorners,
@@ -1534,7 +1553,9 @@ class MainActivity : ComponentActivity() {
                             importCorners = corners; importFromGote = fromGote
                             coroutineScope.launch {
                                 val rec = withContext(Dispatchers.Default) {
+                                    val hands = BoardRecognizer.recognizeHands(boardCnn.value, bmp, corners)
                                     BoardRecognizer.recognize(boardCnn.value, bmp, corners)
+                                        .copy(senteHand = hands.first, goteHand = hands.second)
                                         .let { if (fromGote) it.rotated() else it }
                                         // 玉が 1 枚だけなら詰将棋とみなす (残りの駒は後手の持ち駒)。双玉なら実戦と同じ扱い
                                         .let { if (it.looksLikeTsume()) it.asTsume() else it }
@@ -1544,7 +1565,7 @@ class MainActivity : ComponentActivity() {
                                 startEditingRecognized(rec)
                             }
                         },
-                        onCancel = { importBitmap = null }
+                        onCancel = { cancelImport() }
                     )
                 }
 

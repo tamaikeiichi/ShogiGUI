@@ -182,4 +182,6 @@ fun RecognizedBoard.rotated(): RecognizedBoard = RecognizedBoard(
     guesses.entries.associate { (pos, p) ->
         Pair(8 - pos.first, 8 - pos.second) to p.copy(owner = if (p.owner == Player.SENTE) Player.GOTE else Player.SENTE)
     },
+    senteHand = goteHand,
+    goteHand = senteHand,
 )
