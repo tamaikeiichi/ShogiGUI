@@ -638,7 +638,19 @@ class MainActivity : ComponentActivity() {
                 val finishEditing = {
                     val st = editState
                     editState = null
-                    if (st != null && st.isChanged) {
+                    val base = st?.start
+                    if (st != null && st.isChanged && base != null && getRootNode(base).children.isNotEmpty()) {
+                        // 指し手のある棋譜から編集したときは、編集を始めた局面から分かれる分岐として棋譜に加える。
+                        // 同じ局面に編集した分岐がもうあれば、それを使う
+                        val sfen = st.sfen()
+                        val node = base.children.firstOrNull {
+                            it.moveLabel == EDITED_POSITION_LABEL && boardToSfen(it.board, it.currentPlayer, it.senteHand, it.goteHand) == sfen
+                        } ?: st.toBranchNode().also { base.children.add(it) }
+                        if (pvBranchPath != null) { pvBranchPath = null; pinnedPvList = emptyMap(); pinnedPvUsiList = emptyMap() }
+                        currentNode = node
+                        resetKey++
+                        saveKifu(node)
+                    } else if (st != null && st.isChanged) {
                         val root = st.toRootNode()
                         senteName = senteColorName; goteName = goteColorName; gameResult = ""
                         historyId = null; gameDate = null
@@ -1384,9 +1396,6 @@ class MainActivity : ComponentActivity() {
                                     humanPlayer = Player.GOTE
                                     showMenu = false
                                 })
-                            MenuItem(Icons.Outlined.Settings,
-                                text = { Text(stringResource(R.string.menu_settings)) },
-                                onClick = { showSettingsDialog = true; showMenu = false })
                             MenuItem(Icons.Outlined.History,
                                 text = { Text(stringResource(R.string.menu_history)) },
                                 enabled = notEditing,
@@ -1406,12 +1415,16 @@ class MainActivity : ComponentActivity() {
                                     importKifuLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "*/*"))
                                     showMenu = false
                                 })
-                            // 一番下に、盤の最大化 / 元に戻す
+                            // 設定の上に、盤の最大化 / 元に戻す
                             MenuItem(if (maximized) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
                                 text = { Text(stringResource(if (maximized) R.string.menu_restore_board else R.string.maximize_board)) },
                                 // 最大化しても盤が大きくならない画面ではグレーアウトする
                                 enabled = maximized || canMaximize,
                                 onClick = { maximized = !maximized; showMenu = false })
+                            // 設定は一番下に置く
+                            MenuItem(Icons.Outlined.Settings,
+                                text = { Text(stringResource(R.string.menu_settings)) },
+                                onClick = { showSettingsDialog = true; showMenu = false })
                     }
                     }
                 }
@@ -2304,7 +2317,34 @@ private fun FullScreenMenu(onClose: () -> Unit, content: @Composable ColumnScope
                 Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
                 IconButton(onClick = onClose) { Icon(Icons.Default.Close, stringResource(R.string.history_close)) }
             }
-            Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 8.dp), content = content)
+            val scroll = rememberScrollState()
+            val scope = rememberCoroutineScope()
+            Box(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 8.dp), content = content)
+                // まだ下に項目があるときは、下端を背景へ溶けるようにぼかし、下へ送る丸いボタンをバネで弾ませて出す
+                val more = scroll.canScrollForward
+                val fade by androidx.compose.animation.core.animateFloatAsState(if (more) 1f else 0f, label = "menuFade")
+                val bg = MaterialTheme.colorScheme.surface
+                Box(
+                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(96.dp)
+                        .graphicsLayer { alpha = fade }
+                        .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(bg.copy(alpha = 0f), bg)))
+                )
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = more,
+                    enter = androidx.compose.animation.scaleIn(
+                        androidx.compose.animation.core.spring(dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy, stiffness = androidx.compose.animation.core.Spring.StiffnessMedium),
+                        initialScale = 0.4f
+                    ) + androidx.compose.animation.fadeIn(),
+                    exit = androidx.compose.animation.scaleOut(targetScale = 0.4f) + androidx.compose.animation.fadeOut(),
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp)
+                ) {
+                    FilledTonalIconButton(
+                        onClick = { scope.launch { scroll.animateScrollTo(scroll.maxValue) } },
+                        modifier = Modifier.size(48.dp)
+                    ) { Icon(Icons.Default.KeyboardArrowDown, contentDescription = stringResource(R.string.menu_scroll_more)) }
+                }
+            }
         }
     }
 }

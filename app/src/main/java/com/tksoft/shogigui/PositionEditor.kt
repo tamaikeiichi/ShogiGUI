@@ -83,7 +83,7 @@ sealed interface EditSelection {
 }
 
 // 局面編集の状態。ルールに関係なく駒を動かせる。ゴミ箱に捨てた駒は取り出して置き直せる
-class PositionEditState(start: KifuNode) {
+class PositionEditState(val start: KifuNode) {
     var board by mutableStateOf(start.board)
     var senteHand by mutableStateOf(start.senteHand.filterValues { it > 0 })
     var goteHand by mutableStateOf(start.goteHand.filterValues { it > 0 })
@@ -225,6 +225,9 @@ class PositionEditState(start: KifuNode) {
     }
 
     fun toRootNode(): KifuNode = KifuNode(board, senteHand, goteHand, turn)
+
+    // 編集を始めた局面から分かれる、編集した局面のノード
+    fun toBranchNode(): KifuNode = KifuNode(board, senteHand, goteHand, turn, moveLabel = EDITED_POSITION_LABEL, parent = start)
 }
 
 // 盤のマス (row, col) の画面 (ウィンドウ) 上の範囲。盤を 180° 回して表示していても正しい範囲になる

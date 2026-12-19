@@ -5,6 +5,9 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
+// 局面編集で作った局面のノードの moveLabel。指し手ではなく、ここから先は新しい開始局面として扱う
+const val EDITED_POSITION_LABEL = "局面編集"
+
 // 棋譜の1局面を管理するノードクラス
 class KifuNode(
     // CSAインポート時、駒落ちなど非標準の初期配置を解析結果で上書きできるよう var にしている

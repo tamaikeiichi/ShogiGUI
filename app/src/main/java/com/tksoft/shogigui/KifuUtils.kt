@@ -1368,11 +1368,14 @@ fun buildPositionCommand(rootNode: KifuNode, currentNode: KifuNode): String? {
     while (p != null) { path.add(0, p); if (p === rootNode) break; p = p.parent }
     if (path.isEmpty() || path[0] !== rootNode) return null
 
-    val rootSfen = boardToSfen(rootNode.board, rootNode.currentPlayer, rootNode.senteHand, rootNode.goteHand)
+    // 途中に局面編集で作った局面があれば、指し手ではつながらないので、最後のその局面を開始局面にする
+    val start = path.indexOfLast { it.moveLabel == EDITED_POSITION_LABEL }.coerceAtLeast(0)
+    val base = path[start]
+    val rootSfen = boardToSfen(base.board, base.currentPlayer, base.senteHand, base.goteHand)
     if (rootSfen.isEmpty()) return null
 
     val moves = mutableListOf<String>()
-    for (i in 1 until path.size) {
+    for (i in start + 1 until path.size) {
         moves.add(nodeToUsiMove(path[i - 1], path[i]) ?: return null)
     }
     return "position sfen $rootSfen" + if (moves.isEmpty()) "" else " moves ${moves.joinToString(" ")}"
