@@ -2120,18 +2120,6 @@ private fun sliderToThinkTime(pos: Float): Long {
     return (Math.round(t / 10.0) * 10).coerceIn(minThinkTimeMs, maxThinkTimeMs)
 }
 
-// Gemini アプリ風のメニューアイコン（短い2本線）
-private val TwoLineMenuIcon: androidx.compose.ui.graphics.vector.ImageVector by lazy {
-    androidx.compose.ui.graphics.vector.ImageVector.Builder("TwoLineMenu", 24.dp, 24.dp, 24f, 24f).apply {
-        addPath(
-            pathData = androidx.compose.ui.graphics.vector.PathParser().parsePathString("M4,8.8 L20,8.8 M4,15.2 L20,15.2").toNodes(),
-            stroke = androidx.compose.ui.graphics.SolidColor(Color.Black),
-            strokeLineWidth = 1.6f,
-            strokeLineCap = androidx.compose.ui.graphics.StrokeCap.Round
-        )
-    }.build()
-}
-
 // 左上のハンバーガーメニューボタン (Gemini アプリ風: 白い丸に細い縁取りと淡い影)
 // 画面下の大きなボタン（アイコンと短い名前）
 @Composable
@@ -2281,7 +2269,7 @@ private fun MenuButton(modifier: Modifier = Modifier, onClick: () -> Unit) {
         modifier = modifier.size(48.dp)
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Icon(TwoLineMenuIcon, stringResource(R.string.menu_content_description))
+            Icon(Icons.Default.Menu, stringResource(R.string.menu_content_description))
         }
     }
 }
