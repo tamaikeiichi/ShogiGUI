@@ -126,6 +126,13 @@
     <string name="edit_gote_turn">△後手番</string>
     <string name="edit_initial">平手</string>
     <string name="menu_scroll_more">さらに表示</string>
+    <string name="menu_import_image">写真・スクショから局面を読み込む</string>
+    <string name="menu_import_camera">カメラで撮って局面を読み込む</string>
+    <string name="import_title">画像から局面を読み込む</string>
+    <string name="import_hint">四隅の丸を動かして、盤の枠（9×9のマス目）に合わせてください</string>
+    <string name="import_from_gote">後手から見た盤</string>
+    <string name="import_recognize">読み取る</string>
+    <string name="import_failed">画像を読み込めませんでした</string>
     <string name="edit_undo">元に戻す</string>
     <string name="edit_done">完了</string>
 </resources>

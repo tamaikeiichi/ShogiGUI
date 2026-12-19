@@ -83,7 +83,7 @@ sealed interface EditSelection {
 }
 
 // 局面編集の状態。ルールに関係なく駒を動かせる。ゴミ箱に捨てた駒は取り出して置き直せる
-class PositionEditState(val start: KifuNode) {
+class PositionEditState(val start: KifuNode, recognized: RecognizedBoard? = null) {
     var board by mutableStateOf(start.board)
     var senteHand by mutableStateOf(start.senteHand.filterValues { it > 0 })
     var goteHand by mutableStateOf(start.goteHand.filterValues { it > 0 })
@@ -93,6 +93,19 @@ class PositionEditState(val start: KifuNode) {
     // 成・不成・逆向きのポップアップを出しているマス
     var popupSquare by mutableStateOf<Pair<Int, Int>?>(null)
     private val startSfen = sfen()
+    // 画像から読み取った局面を編集しているか。そのときは完了すると、今の棋譜とは別の新しい棋譜になる
+    val fromImage = recognized != null
+    // 読み取りに自信がなく、見直してほしいマス。そのマスを触ると印を消す
+    val uncertain = mutableStateListOf<Pair<Int, Int>>()
+
+    init {
+        if (recognized != null) {
+            board = recognized.board; senteHand = emptyMap(); goteHand = emptyMap(); turn = Player.SENTE
+            // 盤上にない駒は、持ち駒かどうか分からないのでゴミ箱に入れておく (駒台へ置ける)
+            trash.addAll(BoardRecognizer.missingPieces(recognized.board))
+            uncertain.addAll(recognized.uncertainSquares())
+        }
+    }
 
     // 元に戻すための、編集前の局面の履歴。上限なしで、最初の局面までいくらでも戻せる
     private data class Snapshot(
@@ -147,6 +160,7 @@ class PositionEditState(val start: KifuNode) {
     // 選んでいる駒をもう一度タップしてもポップアップを出す。駒のあるマスをタップするとその駒を選ぶ
     fun onSquareTap(pos: Pair<Int, Int>) = recording {
         popupSquare = null
+        uncertain.remove(pos)
         val sel = selection
         val occupant = board[pos]
         if (sel is EditSelection.Square && sel.pos == pos) {

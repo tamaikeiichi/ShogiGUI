@@ -90,6 +90,8 @@ class MainActivity : ComponentActivity() {
     private val resumeCount = mutableIntStateOf(0)
     // 他アプリの共有ボタン (ACTION_SEND) で受け取った棋譜テキスト。読み込んだら null に戻す
     private val sharedKifuText = mutableStateOf<String?>(null)
+    // 他アプリの共有ボタンで受け取った画像 (盤のスクショや写真)。読み込んだら null に戻す
+    private val sharedImageUri = mutableStateOf<Uri?>(null)
 
     // 画面が裏に回るときに棋譜を保存する処理（解析で付いた評価値は指し手のたびの保存に含まれないため）
     private var saveOnStop: (() -> Unit)? = null
@@ -125,6 +127,13 @@ class MainActivity : ComponentActivity() {
         if (intent?.action != Intent.ACTION_SEND) return
         // 履歴 (最近使ったアプリ) からの再起動では同じ共有インテントが再送されるので無視する
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        if (intent.type?.startsWith("image/") == true) {
+            @Suppress("DEPRECATION")
+            val uri = if (android.os.Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                else intent.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri
+            if (uri != null) sharedImageUri.value = uri
+            return
+        }
         val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
         if (!text.isNullOrBlank()) sharedKifuText.value = text
     }
@@ -625,6 +634,50 @@ class MainActivity : ComponentActivity() {
                 // 盤を最大化しているか (どのレイアウトでも、盤・対局者・前後の手のボタン・メニューだけを置く)
                 var maximized by rememberSaveable { mutableStateOf(false) }
                 // 局面編集を始める。解析・対局を止め、今の局面から編集する
+                // 画像から局面を読み込む: 読み込んだ画像・盤の四隅・読み取り中か
+                var importBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+                var importCorners by remember { mutableStateOf<List<android.graphics.PointF>>(emptyList()) }
+                var importBusy by remember { mutableStateOf(false) }
+                val boardCnn = remember { lazy { BoardCnn(assets.open("board_cnn.weights")) } }
+                val openBoardImage: (Uri) -> Unit = { uri ->
+                    coroutineScope.launch {
+                        val loaded = withContext(Dispatchers.Default) {
+                            runCatching {
+                                // 大きな写真は長い辺 2000px までに縮めて読む (読み取りにはそれで十分)
+                                val src = android.graphics.ImageDecoder.createSource(contentResolver, uri)
+                                val bmp = android.graphics.ImageDecoder.decodeBitmap(src) { decoder, info, _ ->
+                                    decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+                                    val big = maxOf(info.size.width, info.size.height)
+                                    if (big > 2000) decoder.setTargetSampleSize((big + 1999) / 2000)
+                                }
+                                bmp to BoardLocator.locate(bmp)
+                            }.getOrNull()
+                        }
+                        if (loaded == null) {
+                            Toast.makeText(this@MainActivity, R.string.import_failed, Toast.LENGTH_SHORT).show()
+                        } else {
+                            importCorners = loaded.second
+                            importBitmap = loaded.first
+                        }
+                    }
+                }
+                val pickImageLauncher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
+                    if (uri != null) openBoardImage(uri)
+                }
+                // カメラで撮った写真は、アプリのキャッシュの決まったファイルに書いてもらう
+                val cameraUri = remember {
+                    val dir = java.io.File(cacheDir, "camera").apply { mkdirs() }
+                    androidx.core.content.FileProvider.getUriForFile(this@MainActivity, "$packageName.fileprovider", java.io.File(dir, "board.jpg"))
+                }
+                val takePictureLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+                    if (ok) openBoardImage(cameraUri)
+                }
+                LaunchedEffect(sharedImageUri.value) {
+                    val uri = sharedImageUri.value ?: return@LaunchedEffect
+                    sharedImageUri.value = null
+                    openBoardImage(uri)
+                }
+
                 val startEditing = {
                     engine.sendCommand("stop")
                     isAnalysisMode = false; isAutoAnalysis = false; humanPlayer = null
@@ -634,12 +687,17 @@ class MainActivity : ComponentActivity() {
                     maximized = false
                     editState = PositionEditState(currentNode)
                 }
+                // 画像から読み取った盤で局面編集を始める。間違いを直してから完了すると、新しい棋譜になる
+                val startEditingRecognized: (RecognizedBoard) -> Unit = { rec ->
+                    startEditing()
+                    editState = PositionEditState(currentNode, rec)
+                }
                 // 局面編集を終える。局面を変えていたら、その局面から始まる新しい棋譜にする
                 val finishEditing = {
                     val st = editState
                     editState = null
                     val base = st?.start
-                    if (st != null && st.isChanged && base != null && getRootNode(base).children.isNotEmpty()) {
+                    if (st != null && !st.fromImage && st.isChanged && base != null && getRootNode(base).children.isNotEmpty()) {
                         // 指し手のある棋譜から編集したときは、編集を始めた局面から分かれる分岐として棋譜に加える。
                         // 同じ局面に編集した分岐がもうあれば、それを使う
                         val sfen = st.sfen()
@@ -650,7 +708,7 @@ class MainActivity : ComponentActivity() {
                         currentNode = node
                         resetKey++
                         saveKifu(node)
-                    } else if (st != null && st.isChanged) {
+                    } else if (st != null && (st.isChanged || st.fromImage)) {
                         val root = st.toRootNode()
                         senteName = senteColorName; goteName = goteColorName; gameResult = ""
                         historyId = null; gameDate = null
@@ -796,7 +854,8 @@ class MainActivity : ComponentActivity() {
                         }
                     }, isBoardFlipped, boardModifier,
                         if (editing != null) null else currentNode.lastFrom, if (editing != null) null else currentNode.lastTo,
-                        if (editing != null) 0 else currentNode.pvColorIndex, if (editing != null) emptyList() else moveArrows, onBoardBoxPositioned)
+                        if (editing != null) 0 else currentNode.pvColorIndex, if (editing != null) emptyList() else moveArrows, onBoardBoxPositioned,
+                        markedSquares = editing?.uncertain?.toSet() ?: emptySet())
                 }
 
                 // レイアウトは3種類:
@@ -1268,6 +1327,18 @@ class MainActivity : ComponentActivity() {
                             MenuItem(if (notEditing) Icons.Outlined.Edit else Icons.Outlined.EditOff,
                                 text = { Text(stringResource(if (notEditing) R.string.menu_edit_position else R.string.menu_edit_position_end)) },
                                 onClick = { if (notEditing) startEditing() else finishEditing(); showMenu = false })
+                            // 盤のスクショや写真から局面を読み取る
+                            MenuItem(Icons.Outlined.Image,
+                                text = { Text(stringResource(R.string.menu_import_image)) },
+                                enabled = notEditing,
+                                onClick = {
+                                    pickImageLauncher.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                    showMenu = false
+                                })
+                            MenuItem(Icons.Outlined.PhotoCamera,
+                                text = { Text(stringResource(R.string.menu_import_camera)) },
+                                enabled = notEditing,
+                                onClick = { takePictureLauncher.launch(cameraUri); showMenu = false })
                             MenuItem(Icons.AutoMirrored.Outlined.Backspace,
                                 text = { Text(stringResource(R.string.menu_delete_last_move)) },
                                 // 本譜・分岐の最後の手（次の手がない局面）を表示しているときだけ使える
@@ -1428,6 +1499,27 @@ class MainActivity : ComponentActivity() {
                     }
                     }
                 }
+                }
+
+                importBitmap?.let { bmp ->
+                    androidx.activity.compose.BackHandler(enabled = !importBusy) { importBitmap = null }
+                    BoardImportScreen(
+                        bitmap = bmp,
+                        initialCorners = importCorners,
+                        busy = importBusy,
+                        onRecognize = { corners, fromGote ->
+                            importBusy = true
+                            coroutineScope.launch {
+                                val rec = withContext(Dispatchers.Default) {
+                                    BoardRecognizer.recognize(boardCnn.value, bmp, corners).let { if (fromGote) it.rotated() else it }
+                                }
+                                importBusy = false
+                                importBitmap = null
+                                startEditingRecognized(rec)
+                            }
+                        },
+                        onCancel = { importBitmap = null }
+                    )
                 }
 
                 if (showSettingsDialog) {

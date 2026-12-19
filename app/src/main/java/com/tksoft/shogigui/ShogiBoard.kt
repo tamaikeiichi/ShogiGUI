@@ -1,5 +1,7 @@
 package com.tksoft.shogigui
 
+import androidx.compose.foundation.shape.RoundedCornerShape
+
 import android.util.Log
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -81,7 +83,8 @@ fun ShogiBoard(
     moveArrows: List<MoveArrow> = emptyList(),
     // 盤面9x9マス部分の画面上の位置を通知する（打つ手の矢印を持ち駒から盤面へ引くために使用）
     onBoardBoxPositioned: (LayoutCoordinates) -> Unit = {},
-
+    // 見直してほしいマス (画像から読み取った局面で、読み取りに自信がないマス) に枠を付ける
+    markedSquares: Set<Pair<Int, Int>> = emptySet(),
 ) {
     val boardColor = when (pvColorIndex) {
         1 -> MaterialTheme.colorScheme.primaryContainer
@@ -96,6 +99,7 @@ fun ShogiBoard(
         MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f)
     val selectionColor = pieceSelectionColor()
     val gridColor = MaterialTheme.colorScheme.outline
+    val markColor = MaterialTheme.colorScheme.error
     val cellColor = MaterialTheme.colorScheme.outlineVariant
     val labelColor = MaterialTheme.colorScheme.onSurfaceVariant
     val kanjiNumbers = listOf("一", "二", "三", "四", "五", "六", "七", "八", "九")
@@ -167,6 +171,7 @@ fun ShogiBoard(
                                     .fillMaxHeight()
                                     .border(0.5.dp, cellColor)
                                     .background(bgColor)
+                                    .then(if (clickedPos in markedSquares) Modifier.padding(1.dp).border(2.dp, markColor, RoundedCornerShape(4.dp)) else Modifier)
                                     .clickable(
                                         interactionSource = squareInteractionSource,
                                         indication = null
