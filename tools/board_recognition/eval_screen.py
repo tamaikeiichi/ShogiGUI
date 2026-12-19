@@ -9,7 +9,7 @@ import numpy as np
 import torch
 from PIL import Image
 
-from common import CELL, CLASSES, KINDS
+from common import CELL, CLASSES, KINDS, cell_array, rgb_to_input
 from train import Net, normalize
 
 SFEN = {"k": "K", "r": "R", "b": "B", "g": "G", "s": "S", "n": "N", "l": "L", "p": "P"}
@@ -44,9 +44,9 @@ def main():
     for row in range(9):
         for col in range(9):
             box = (l + col * cw, t + row * ch, l + (col + 1) * cw, t + (row + 1) * ch)
-            cells.append(np.asarray(img.crop(tuple(map(int, box))).resize((CELL, CELL), Image.BILINEAR).convert("L")))
+            cells.append(cell_array(img.crop(tuple(map(int, box)))))
     with torch.no_grad():
-        probs = torch.softmax(model(normalize(torch.from_numpy(np.stack(cells)).unsqueeze(1))), 1).numpy()
+        probs = torch.softmax(model(normalize(torch.from_numpy(np.stack(cells)))), 1).numpy()
     wrong = 0
     for i, p in enumerate(probs):
         got, want = CLASSES[p.argmax()], truth[i // 9][i % 9]

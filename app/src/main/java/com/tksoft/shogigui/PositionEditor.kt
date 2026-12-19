@@ -29,6 +29,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material.icons.outlined.Crop
 import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Delete
@@ -49,6 +51,7 @@ import androidx.compose.material3.ToggleButtonShapes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -97,13 +100,22 @@ class PositionEditState(val start: KifuNode, recognized: RecognizedBoard? = null
     val fromImage = recognized != null
     // 読み取りに自信がなく、見直してほしいマス。そのマスを触ると印を消す
     val uncertain = mutableStateListOf<Pair<Int, Int>>()
+    // 「?」のマスに半透明で見せる駒の候補。タップするとゴミ箱 (詰将棋なら後手の持ち駒) から取って置く
+    val guesses = mutableStateMapOf<Pair<Int, Int>, Piece>()
 
     init {
         if (recognized != null) {
             board = recognized.board; senteHand = emptyMap(); goteHand = emptyMap(); turn = Player.SENTE
-            // 盤上にない駒は、持ち駒かどうか分からないのでゴミ箱に入れておく (駒台へ置ける)
-            trash.addAll(BoardRecognizer.missingPieces(recognized.board))
+            val missing = BoardRecognizer.missingPieces(recognized.board)
+            if (recognized.tsume) {
+                // 詰将棋: 盤上にない駒は全部後手の持ち駒 (先手の持ち駒は、そこから先手の駒台へ移す)
+                goteHand = missing.filter { it.type != PieceType.KING }.groupingBy { it.type }.eachCount()
+            } else {
+                // 盤上にない駒は、持ち駒かどうか分からないのでゴミ箱に入れておく (駒台へ置ける)
+                trash.addAll(missing)
+            }
             uncertain.addAll(recognized.uncertainSquares())
+            guesses.putAll(recognized.guesses)
         }
     }
 
@@ -161,8 +173,15 @@ class PositionEditState(val start: KifuNode, recognized: RecognizedBoard? = null
     fun onSquareTap(pos: Pair<Int, Int>) = recording {
         popupSquare = null
         uncertain.remove(pos)
+        val guess = guesses.remove(pos)
         val sel = selection
         val occupant = board[pos]
+        // 何も選ばずに候補の駒のマスをタップしたら、その駒を置く (ゴミ箱か後手の持ち駒から取る)
+        if (guess != null && occupant == null && sel == null) {
+            val i = trash.indexOfFirst { it.type == guess.type }
+            val taken = if (i >= 0) { trash.removeAt(i); true } else takeFromHand(Player.GOTE, guess.type)
+            if (taken) { board = board + (pos to guess); return@recording }
+        }
         if (sel is EditSelection.Square && sel.pos == pos) {
             selection = null; popupSquare = pos; return@recording
         }
@@ -454,7 +473,7 @@ fun TrashButton(state: PositionEditState, modifier: Modifier = Modifier) {
 // 局面編集中に、形勢グラフとボタンの代わりに出す欄。手番の切り替え・平手に戻す・元に戻す・完了
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun PositionEditPanel(state: PositionEditState, onDone: () -> Unit) {
+fun PositionEditPanel(state: PositionEditState, onBackToImage: (() -> Unit)? = null, onDone: () -> Unit) {
     Column(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -476,6 +495,14 @@ fun PositionEditPanel(state: PositionEditState, onDone: () -> Unit) {
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            // 画像から読み取った局面なら、写真 (枠を合わせる画面) へ戻れる
+            if (onBackToImage != null) {
+                OutlinedButton(onClick = onBackToImage, modifier = Modifier.weight(1f).height(48.dp), contentPadding = PaddingValues(horizontal = 10.dp)) {
+                    Icon(Icons.Outlined.Crop, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(stringResource(R.string.edit_back_to_image), maxLines = 1)
+                }
+            }
             FilledTonalButton(onClick = { state.resetToInitial() }, modifier = Modifier.weight(1f).height(48.dp), contentPadding = PaddingValues(horizontal = 10.dp)) {
                 Icon(Icons.Outlined.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(4.dp))

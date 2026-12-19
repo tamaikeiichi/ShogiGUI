@@ -17,7 +17,7 @@ class BoardCnnTest {
         val bytes = javaClass.getResourceAsStream("/board_cnn_parity.dat")!!.readBytes()
         val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         val n = buf.int
-        val px = cnn.cell * cnn.cell
+        val px = cnn.cell * cnn.cell * cnn.channels
         val images = List(n) { FloatArray(px) { (buf.get().toInt() and 0xff).toFloat() } }
         val logits = List(n) { FloatArray(cnn.numClasses) { buf.float } }
         for (i in 0 until n) {

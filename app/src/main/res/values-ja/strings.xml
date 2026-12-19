@@ -135,4 +135,7 @@
     <string name="import_failed">画像を読み込めませんでした</string>
     <string name="edit_undo">元に戻す</string>
     <string name="edit_done">完了</string>
+    <string name="edit_back_to_image">写真に戻る</string>
+    <string name="camera_hint">盤を写してください。盤が見つかると枠が出ます</string>
+    <string name="camera_shutter">撮影</string>
 </resources>

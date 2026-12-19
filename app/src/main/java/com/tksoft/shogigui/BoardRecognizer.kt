@@ -38,15 +38,24 @@ class BoardCnn(input: InputStream) {
         }
     }
 
-    // gray: cell*cell の明るさ (0..255)。返り値はクラスごとの確率
-    fun classify(gray: FloatArray): FloatArray {
-        // 1枚ごとに平均 0・標準偏差 1 にそろえる (学習と同じ)
-        val n = gray.size
-        val mean = gray.sum() / n
+    // 入力の枚数。1 = 明るさだけ、2 = 明るさと赤さ (R - G)
+    val channels: Int get() = convs[0].inC
+
+    // input: channels 枚の cell*cell (0..255)。明るさ、続いて赤さ。返り値はクラスごとの確率
+    fun classify(input: FloatArray): FloatArray {
+        // 明るさは 1 枚ごとに平均 0・標準偏差 1 に、赤さは平均を引いて 32 で割る (学習と同じ)
+        val n = cell * cell
+        val x0 = FloatArray(input.size)
+        val mean = (0 until n).sumOf { input[it].toDouble() }.toFloat() / n
         var v = 0f
-        for (g in gray) v += (g - mean) * (g - mean)
+        for (i in 0 until n) v += (input[i] - mean) * (input[i] - mean)
         val std = max(sqrt(v / (n - 1)), 8f)
-        var x = FloatArray(n) { (gray[it] - mean) / std }
+        for (i in 0 until n) x0[i] = (input[i] - mean) / std
+        if (channels > 1) {
+            val rMean = (n until 2 * n).sumOf { input[it].toDouble() }.toFloat() / n
+            for (i in n until 2 * n) x0[i] = (input[i] - rMean) / 32f
+        }
+        var x = x0
         var side = cell
         for (c in convs) {
             x = maxPool(relu(conv3x3(x, c, side)), c.outC, side)
@@ -101,8 +110,8 @@ class BoardCnn(input: InputStream) {
     }
 
     // テスト用: 確率の対数 (log softmax)
-    fun logProbs(gray: FloatArray): FloatArray {
-        val probs = classify(gray)
+    fun logProbs(input: FloatArray): FloatArray {
+        val probs = classify(input)
         return FloatArray(probs.size) { kotlin.math.ln(max(probs[it], 1e-30f)) }
     }
 
@@ -119,7 +128,24 @@ class BoardCnn(input: InputStream) {
 data class RecognizedBoard(
     val board: Map<Pair<Int, Int>, Piece>,
     val confidence: Array<FloatArray>,
+    // 詰将棋として読み込む: 盤上にない駒は全部後手の持ち駒にする
+    val tsume: Boolean = false,
+    // 自信がなくて空きにしたが、ある程度ありそうな駒。局面編集で半透明に見せ、タップすると置ける
+    val guesses: Map<Pair<Int, Int>, Piece> = emptyMap(),
 ) {
+    // 詰将棋にする。玉は後手だけが持つので、盤上の玉は後手の玉にする (「王」は上下が同じ形で、向きでは分からない)。
+    // 2 枚あれば確からしい方だけを残す
+    fun looksLikeTsume(): Boolean = board.values.count { it.type == PieceType.KING } == 1
+
+    fun asTsume(): RecognizedBoard {
+        val kings = board.filterValues { it.type == PieceType.KING }.keys
+            .sortedByDescending { confidence[it.first][it.second] }
+        val b = board.toMutableMap()
+        kings.drop(1).forEach { b.remove(it) }
+        kings.firstOrNull()?.let { b[it] = Piece(PieceType.KING, Player.GOTE) }
+        return copy(board = b, tsume = true, guesses = guesses.filterValues { it.type != PieceType.KING })
+    }
+
     // 確からしさが低く、見直してほしいマス
     fun uncertainSquares(threshold: Float = 0.6f): Set<Pair<Int, Int>> =
         (0 until 9).flatMap { r -> (0 until 9).map { c -> Pair(r, c) } }
@@ -127,6 +153,8 @@ data class RecognizedBoard(
 }
 
 object BoardRecognizer {
+    private const val UNSURE_PIECE = 0.6f
+    private const val GUESS_MIN = 0.2f
     // クラスの並びは tools/board_recognition/common.py と同じ: 0=空き、1..14=先手、15..28=後手
     private val KINDS = listOf(
         PieceType.KING to false, PieceType.ROOK to false, PieceType.BISHOP to false, PieceType.GOLD to false,
@@ -150,12 +178,16 @@ object BoardRecognizer {
         val px = IntArray(size * size)
         warped.getPixels(px, 0, size, 0, 0, size, size)
         val probsAll = Array(9) { r -> Array(9) { c ->
-            val gray = FloatArray(cnn.cell * cnn.cell)
+            val n = cnn.cell * cnn.cell
+            val input = FloatArray(n * cnn.channels)
             for (y in 0 until cnn.cell) for (x in 0 until cnn.cell) {
                 val p = px[(r * cnn.cell + y) * size + c * cnn.cell + x]
-                gray[y * cnn.cell + x] = ((p shr 16 and 0xff) * 299 + (p shr 8 and 0xff) * 587 + (p and 0xff) * 114) / 1000f
+                val red = p shr 16 and 0xff; val green = p shr 8 and 0xff; val blue = p and 0xff
+                input[y * cnn.cell + x] = (red * 299 + green * 587 + blue * 114) / 1000f
+                // 赤さ: 成駒の赤い字を見分ける
+                if (cnn.channels > 1) input[n + y * cnn.cell + x] = maxOf(0, red - green).toFloat()
             }
-            cnn.classify(gray)
+            cnn.classify(input)
         } }
         return decode(probsAll)
     }
@@ -177,6 +209,15 @@ object BoardRecognizer {
     // マスごとの確率から盤を決める。玉が多すぎるなど、ありえない読み取りは確からしさの順に直す
     fun decode(probs: Array<Array<FloatArray>>): RecognizedBoard {
         val choice = Array(9) { r -> IntArray(9) { c -> probs[r][c].indices.maxBy { probs[r][c][it] } } }
+        // 自信のない駒は空きマスにする。写真では木目や画面の縞を細い線の駒 (龍・成香など) と見間違えやすく、
+        // 本当に駒があっても、空きにすれば盤上にない駒としてゴミ箱に入るので、置き直せば済む
+        val unsure = Array(9) { BooleanArray(9) }
+        for (r in 0 until 9) for (c in 0 until 9) {
+            if (choice[r][c] != 0 && probs[r][c][choice[r][c]] < UNSURE_PIECE) {
+                choice[r][c] = 0
+                unsure[r][c] = true
+            }
+        }
         // 各陣の玉は 1 枚まで: 確からしさの低い玉は、玉以外で一番確かなものにする
         for (owner in listOf(1, 15)) {
             val kings = (0 until 81).filter { choice[it / 9][it % 9] == owner }
@@ -194,13 +235,37 @@ object BoardRecognizer {
                 choice[r][c] = p.indices.filter { it != pawn }.maxBy { p[it] }
             }
         }
+        // 駒の数の上限: 種類ごと (成った駒も元の駒として数える) と全部で 40 枚。
+        // 多すぎる分は確からしさの低い順に空きにする (空きマスを駒と見間違えた分のことが多い)
+        val limit = mapOf(
+            PieceType.KING to 2, PieceType.ROOK to 2, PieceType.BISHOP to 2, PieceType.GOLD to 4,
+            PieceType.SILVER to 4, PieceType.KNIGHT to 4, PieceType.LANCE to 4, PieceType.PAWN to 18,
+        )
+        fun squaresWithPieces() = (0 until 81).filter { choice[it / 9][it % 9] != 0 }
+            .sortedBy { probs[it / 9][it % 9][choice[it / 9][it % 9]] }
+        fun dropToEmpty(sq: Int) { choice[sq / 9][sq % 9] = 0; unsure[sq / 9][sq % 9] = true }
+        for ((type, max) in limit) {
+            val squares = squaresWithPieces().filter { pieceOf(choice[it / 9][it % 9])!!.type == type }
+            squares.take(maxOf(0, squares.size - max)).forEach(::dropToEmpty)
+        }
+        squaresWithPieces().let { sq -> sq.take(maxOf(0, sq.size - 40)).forEach(::dropToEmpty) }
+
         val board = mutableMapOf<Pair<Int, Int>, Piece>()
         val conf = Array(9) { FloatArray(9) }
         for (r in 0 until 9) for (c in 0 until 9) {
             pieceOf(choice[r][c])?.let { board[Pair(r, c)] = it }
-            conf[r][c] = probs[r][c][choice[r][c]]
+            // 空きにしたマスは見直してほしいので、確からしさを低いままにして赤枠を付ける
+            conf[r][c] = if (unsure[r][c]) 0f else probs[r][c][choice[r][c]]
         }
-        return RecognizedBoard(board, conf)
+        // 空きにしたマスで、駒の候補がある程度ありそうなら、半透明の候補として残す
+        val guesses = mutableMapOf<Pair<Int, Int>, Piece>()
+        for (r in 0 until 9) for (c in 0 until 9) {
+            if (choice[r][c] != 0 || conf[r][c] >= 0.6f) continue
+            val p = probs[r][c]
+            val best = (1 until p.size).maxBy { p[it] }
+            if (p[best] >= GUESS_MIN) pieceOf(best)?.let { guesses[Pair(r, c)] = it }
+        }
+        return RecognizedBoard(board, conf, guesses = guesses)
     }
 
     // 盤上にない駒 (平手の 40 枚から盤上の駒を引いた残り)。持ち駒かどうかは写真からは分からないので、
@@ -217,33 +282,31 @@ object BoardRecognizer {
 
 // スクショや写真の中から盤 (9x9 の罫線) を探す。見つけた四隅は、ユーザーが指で直せる初めの位置になる
 object BoardLocator {
-    // 返り値: 左上・右上・右下・左下 (画像の座標)
-    fun locate(bitmap: Bitmap): List<android.graphics.PointF> {
-        val scale = minOf(1f, 900f / maxOf(bitmap.width, bitmap.height))
+    // 返り値: 左上・右上・右下・左下 (画像の座標)。見つからなければ画像の真ん中の正方形
+    fun locate(bitmap: Bitmap): List<android.graphics.PointF> = find(bitmap) ?: run {
+        val side = minOf(bitmap.width, bitmap.height) * 0.9f
+        val l = (bitmap.width - side) / 2; val t = (bitmap.height - side) / 2
+        listOf(l to t, l + side to t, l + side to t + side, l to t + side).map { (x, y) -> android.graphics.PointF(x, y) }
+    }
+
+    // 盤を探す。見つからなければ null。maxSide は探すときに縮める長い辺の大きさ (カメラの映像では小さくして速くする)
+    fun find(bitmap: Bitmap, maxSide: Int = 900): List<android.graphics.PointF>? {
+        val scale = minOf(1f, maxSide.toFloat() / maxOf(bitmap.width, bitmap.height))
         val w = maxOf(1, (bitmap.width * scale).toInt())
         val h = maxOf(1, (bitmap.height * scale).toInt())
         val small = if (scale < 1f) Bitmap.createScaledBitmap(bitmap, w, h, true) else bitmap
         val px = IntArray(w * h)
         small.getPixels(px, 0, w, 0, 0, w, h)
         val g = FloatArray(w * h) { val p = px[it]; ((p shr 16 and 0xff) * 299 + (p shr 8 and 0xff) * 587 + (p and 0xff) * 114) / 1000f }
-        val rowScore = lineScores(g, w, h, horizontal = true)
-        val colScore = lineScores(g, w, h, horizontal = false)
-        val ys = bestGrid(rowScore, minOf(w, h))
-        val xs = bestGrid(colScore, minOf(w, h))
-        val result = if (ys != null && xs != null) {
-            listOf(xs.first to ys.first, xs.second to ys.first, xs.second to ys.second, xs.first to ys.second)
-        } else {
-            // 見つからなければ、画像の真ん中の正方形
-            val side = minOf(w, h) * 0.9f
-            val l = (w - side) / 2; val t = (h - side) / 2
-            listOf(l to t, l + side to t, l + side to t + side, l to t + side)
-        }
-        return result.map { (x, y) -> android.graphics.PointF(x / scale, y / scale) }
+        val ys = bestGrid(lineScores(g, w, h, horizontal = true), minOf(w, h)) ?: return null
+        val xs = bestGrid(lineScores(g, w, h, horizontal = false), minOf(w, h)) ?: return null
+        return listOf(xs.first to ys.first, xs.second to ys.first, xs.second to ys.second, xs.first to ys.second)
+            .map { (x, y) -> android.graphics.PointF(x / scale, y / scale) }
     }
 
     // 行 (または列) ごとの罫線らしさ: 上下 (左右) 3 画素より暗い (明るい) 画素の数。
     // 駒が罫線の上に重なって線が途切れていても数えられるよう、続いている長さではなく数で見る
-    private fun lineScores(g: FloatArray, w: Int, h: Int, horizontal: Boolean): FloatArray {
+    private fun lineScores(g: FloatArray, w: Int, h: Int, horizontal: Boolean): Pair<FloatArray, FloatArray> {
         val n = if (horizontal) h else w
         val len = if (horizontal) w else h
         fun at(i: Int, j: Int) = if (horizontal) g[i * w + j] else g[j * w + i]
@@ -258,40 +321,54 @@ object BoardLocator {
             }
             out[i] = maxOf(dark, light).toFloat()
         }
-        // 太い線では隣の行も反応するので、近くの最大値にそろえる
-        return FloatArray(n) { i -> (maxOf(0, i - 1)..minOf(n - 1, i + 1)).maxOf { out[it] } }
+        // 写真で少し傾いた線や太い線は隣の行に分かれるので、探すときは前後 1 行の和で見る。
+        // 端の線の位置を合わせるときは元の値を使う
+        return Pair(FloatArray(n) { i -> (maxOf(0, i - 1)..minOf(n - 1, i + 1)).sumOf { out[it].toDouble() }.toFloat() }, out)
     }
 
     // 等間隔に並ぶ 10 本の線を探す。返り値は最初と最後の線の位置
-    private fun bestGrid(score: FloatArray, shortSide: Int): Pair<Float, Float>? {
+    private fun bestGrid(scores: Pair<FloatArray, FloatArray>, shortSide: Int): Pair<Float, Float>? {
+        val (score, exact) = scores
         val n = score.size
         // 細い線でも少しのずれで外さないよう、前後 2 画素の最大値で見る
         val near = FloatArray(n) { i -> (maxOf(0, i - 2)..minOf(n - 1, i + 2)).maxOf { score[it] } }
         var best = 0f; var bestO = 0f; var bestS = 0f
+        var bestEnds = Pair(false, false)
+        val peak = near.max()
         var s = shortSide / 30f
         while (s <= n / 9f) {
-            val need = s * 9 * 0.5f  // 盤の幅の半分以上が線になっている行だけを数える
+            // 盤の幅の半分以上が線の行で、しかも画像で一番はっきりした線の 1/4 以上のものだけを数える
+            // (駒の縁などの弱い線で、半分の間隔の偽の格子ができないように)
+            val need = maxOf(s * 9 * 0.5f, peak * 0.25f)
             var o = 0f
             while (o + 9 * s < n) {
-                var total = 0f; var hits = 0
+                var total = 0f; var hits = 0; var inner = 0
+                var first = false; var last = false
                 for (k in 0..9) {
                     val v = near[(o + k * s).toInt().coerceIn(0, n - 1)]
-                    if (v >= need) { total += minOf(v, s * 9); hits++ }
+                    if (v >= need) {
+                        total += minOf(v, s * 9); hits++
+                        if (k in 1..8) inner++
+                        if (k == 0) first = true
+                        if (k == 9) last = true
+                    }
                 }
-                // 10 本のうち線に当たった本数を最優先し、同じなら線が長い (盤が大きい) ほど良い
-                val value = hits * 1_000_000f + total
-                if (hits >= 8 && value > best) { best = value; bestO = o; bestS = s }
+                // 内側の 8 本を最優先する (外枠は線ではなく盤の縁のことがあり、欠けるならたいてい両端)。
+                // 次に線に当たった本数、同じなら線が長い (盤が大きい) ほど良い
+                val value = inner * 2_000_000f + hits * 1_000_000f + total
+                if (hits >= 8 && value > best) { best = value; bestO = o; bestS = s; bestEnds = Pair(first, last) }
                 o += 1f
             }
             s += 0.25f
         }
         if (best <= 0f) return null
-        // 両端の線は、近くで一番はっきりした線の位置に合わせ直す
-        fun refine(p: Float): Float {
+        // 線が見つかった端は、近くで一番はっきりした線の位置に合わせ直す。見つからなかった端は内側の線の間隔から決める
+        fun refine(p: Float, found: Boolean): Float {
+            if (!found) return p
             val r = (bestS * 0.3f).toInt()
             val c = p.toInt()
-            return (maxOf(0, c - r)..minOf(n - 1, c + r)).maxBy { score[it] }.toFloat()
+            return (maxOf(0, c - r)..minOf(n - 1, c + r)).maxBy { exact[it] }.toFloat()
         }
-        return Pair(refine(bestO), refine(bestO + 9 * bestS))
+        return Pair(refine(bestO, bestEnds.first), refine(bestO + 9 * bestS, bestEnds.second))
     }
 }

@@ -61,10 +61,11 @@ fun BoardImportScreen(
     initialCorners: List<PointF>,
     busy: Boolean,
     onRecognize: (corners: List<PointF>, fromGote: Boolean) -> Unit,
+    initialFromGote: Boolean = false,
     onCancel: () -> Unit,
 ) {
     val corners = remember(bitmap) { mutableStateListOf(*initialCorners.map { Offset(it.x, it.y) }.toTypedArray()) }
-    var fromGote by remember { mutableStateOf(false) }
+    var fromGote by remember { mutableStateOf(initialFromGote) }
     val image = remember(bitmap) { bitmap.asImageBitmap() }
     Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
@@ -176,5 +177,9 @@ fun RecognizedBoard.rotated(): RecognizedBoard = RecognizedBoard(
     board.entries.associate { (pos, p) ->
         Pair(8 - pos.first, 8 - pos.second) to p.copy(owner = if (p.owner == Player.SENTE) Player.GOTE else Player.SENTE)
     },
-    Array(9) { r -> FloatArray(9) { c -> confidence[8 - r][8 - c] } }
+    Array(9) { r -> FloatArray(9) { c -> confidence[8 - r][8 - c] } },
+    tsume,
+    guesses.entries.associate { (pos, p) ->
+        Pair(8 - pos.first, 8 - pos.second) to p.copy(owner = if (p.owner == Player.SENTE) Player.GOTE else Player.SENTE)
+    },
 )

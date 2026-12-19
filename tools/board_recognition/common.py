@@ -1,5 +1,8 @@
 # 盤面認識の学習とアプリで共有する定義。クラスの並びはアプリの BoardRecognizer.kt と同じにする
-CELL = 48  # モデルに入れる1マスの画像の大きさ (グレースケール CELL x CELL)
+CELL = 48  # モデルに入れる1マスの画像の大きさ (CELL x CELL)
+# 入力は 2 枚: 明るさと赤さ (R - G)。成駒は赤い字のことが多く (将棋ウォーズ・実物の駒)、金と全 (成銀) のように
+# 形がほとんど同じ駒を色で見分けられる。アプリの BoardRecognizer.kt でも同じ計算をする
+IN_CH = 2
 
 # 駒の種類 (アプリの PieceType と同じ並び) と、成っているかどうか
 BASE = ["K", "R", "B", "G", "S", "N", "L", "P"]
@@ -25,3 +28,19 @@ LABELS = {
 
 def class_index(kind: str, gote: bool) -> int:
     return 1 + KINDS.index(kind) + (14 if gote else 0)
+
+
+def cell_array(img):
+    """PIL の画像 (1 マス分、大きさは何でもよい) をモデルの入力 (IN_CH, CELL, CELL) の uint8 にする"""
+    import numpy as np
+    from PIL import Image
+    a = np.asarray(img.convert("RGB").resize((CELL, CELL), Image.BILINEAR), dtype=np.float32)
+    return rgb_to_input(a)
+
+
+def rgb_to_input(a):
+    """(H, W, 3) の float の RGB から、明るさと赤さの 2 枚 (uint8) を作る"""
+    import numpy as np
+    g = a[..., 0] * 0.299 + a[..., 1] * 0.587 + a[..., 2] * 0.114
+    r = np.clip(a[..., 0] - a[..., 1], 0, 255)
+    return np.stack([g, r]).clip(0, 255).astype(np.uint8)

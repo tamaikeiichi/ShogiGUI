@@ -15,7 +15,7 @@ from multiprocessing import Pool
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-from common import CELL, CLASSES, KINDS, LABELS, NUM_CLASSES, class_index
+from common import CELL, CLASSES, KINDS, LABELS, NUM_CLASSES, class_index, rgb_to_input
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -36,6 +36,17 @@ FONT_FILES = [
     (f"{WIN_FONTS}/BIZ-UDMinchoM.ttc", 0),
     (f"{WIN_FONTS}/BIZ-UDGothicB.ttc", 0),
     (f"{WIN_FONTS}/aoyagireisyosimo_ttf_2_01.ttf", 0),
+    # 筆文字・教科書体 (将棋ウォーズや実物の駒の字に近い)。筆文字は見分けにくいので多めに出す
+    (f"{WIN_FONTS}/HGRGY.TTC", 0),    # HG行書体
+    (f"{WIN_FONTS}/HGRGY.TTC", 0),
+    (f"{WIN_FONTS}/HGRPRE.TTC", 0),   # HG正楷書体
+    (f"{WIN_FONTS}/HGRPRE.TTC", 0),
+    (f"{WIN_FONTS}/HGRKK.TTC", 0),    # HG教科書体
+    (f"{WIN_FONTS}/UDDigiKyokashoN-B.ttc", 0),
+    (f"{WIN_FONTS}/UDDigiKyokashoN-R.ttc", 0),
+    (f"{WIN_FONTS}/HGRME.TTC", 0),    # HG明朝E
+    (f"{WIN_FONTS}/HGRGE.TTC", 0),    # HGゴシックE
+    (f"{WIN_FONTS}/HGRSGU.TTC", 0),   # HG創英角ゴシックUB
 ]
 ALL_CHARS = sorted({c for v in LABELS.values() for s in v for c in s} | {"成"})
 
@@ -91,12 +102,15 @@ def board_style():
     return {
         "kind": kind, "bg": bg, "dark": dark,
         "line": line, "line_w": random.choice([1, 1, 2, 2, 3, 4]),
-        "grain": kind == "wood" and random.random() < 0.6,
+        "grain": kind == "wood" and random.random() < 0.8,
+        # 木目の向き: 横・縦 (将棋ウォーズなどは縦)
+        "grain_vertical": random.random() < 0.5,
+        "shadow": random.random() < 0.4,
         # 駒の描き方: 字だけ / 五角形の駒の上に字
         "piece": random.choices(["text", "koma"], [0.5, 0.5])[0],
         "font": random.choice(FONTS),
         "scale": random.uniform(0.5, 0.82),
-        "koma_fill": rand_wood() if random.random() < 0.8 else (250, 240, 215),
+        "koma_fill": random.choice([rand_wood(), rand_wood(), (250, 240, 215), (245, 235, 220), (238, 232, 222)]),
         "text": tuple(random.randint(210, 255) for _ in range(3)) if dark else tuple(random.randint(0, 50) for _ in range(3)),
         "red_promoted": random.random() < 0.55,
         "bold": random.random() < 0.3,
@@ -131,7 +145,11 @@ def draw_piece(img, cx, cy, kind, gote, st):
         top = c - h / 2
         pts = [(c, top), (c + w * 0.4, top + h * 0.18), (c + w / 2, c + h / 2), (c - w / 2, c + h / 2), (c - w * 0.4, top + h * 0.18)]
         fill = tuple(int(v + random.uniform(-8, 8)) for v in st["koma_fill"])
-        ImageDraw.Draw(layer).polygon(pts, fill=fill, outline=tuple(max(0, v - 90) for v in fill))
+        if st["shadow"]:  # 駒の右下に落ちる影
+            dx, dy = S * random.uniform(0.02, 0.06), S * random.uniform(0.03, 0.08)
+            ImageDraw.Draw(layer).polygon([(x + dx, y + dy) for x, y in pts], fill=(60, 40, 20, random.randint(60, 140)))
+        ImageDraw.Draw(layer).polygon(pts, fill=fill, outline=tuple(max(0, v - random.randint(40, 120)) for v in fill),
+                                      width=random.choice([1, 1, 2, 3]))
         size = h * random.uniform(0.5, 0.62)
         draw_label(layer, c, c + h * 0.06, size, label, dict(st, text=(20, 20, 20), dark=False), promoted)
     else:
@@ -161,6 +179,14 @@ def photo_effects(img):
         cx, cy, r = random.uniform(0, w), random.uniform(0, h), random.uniform(0.2, 0.8) * w
         d = np.sqrt((xx * max(w, h) - cx) ** 2 + (yy * max(w, h) - cy) ** 2)
         a = a * (1 - random.uniform(0.15, 0.45) * np.clip(1 - d / r, 0, 1))[..., None]
+    # 画面を撮ったときのモアレ (細かい縞) と画素の格子
+    if random.random() < 0.5:
+        f1, f2 = random.uniform(0.15, 0.6), random.uniform(0.15, 0.6)
+        ph = random.uniform(0, 6.3)
+        X, Y = np.mgrid[0:h, 0:w][1], np.mgrid[0:h, 0:w][0]
+        a1 = random.uniform(0, math.pi)
+        wave = np.sin((X * math.cos(a1) + Y * math.sin(a1)) * f1 + ph) * np.sin(X * f2 * 0.3 + Y * f2)
+        a = a * (1 + random.uniform(0.02, 0.08) * wave)[..., None]
     # 色かぶり (電球色・蛍光灯)
     a = a * np.array([random.uniform(0.9, 1.1), 1.0, random.uniform(0.85, 1.1)])
     return Image.fromarray(np.clip(a, 0, 255).astype(np.uint8))
@@ -189,10 +215,16 @@ def sample(seed):
     img = Image.new("RGBA", (S * 3, S * 3), st["bg"] + (255,))
     d = ImageDraw.Draw(img)
     if st["grain"]:
-        for _ in range(random.randint(10, 40)):
-            y = random.uniform(0, S * 3)
-            col = tuple(max(0, v - random.randint(5, 25)) for v in st["bg"])
-            d.line([(0, y), (S * 3, y + random.uniform(-10, 10))], fill=col, width=random.randint(1, 3))
+        for _ in range(random.randint(15, 90)):
+            t = random.uniform(0, S * 3)
+            col = tuple(max(0, v - random.randint(5, 30)) for v in st["bg"])
+            if random.random() < 0.3:  # 明るい筋もある
+                col = tuple(min(255, v + random.randint(5, 20)) for v in st["bg"])
+            w = random.choice([1, 1, 1, 2, 3])
+            if st["grain_vertical"]:
+                d.line([(t, 0), (t + random.uniform(-10, 10), S * 3)], fill=col, width=w)
+            else:
+                d.line([(0, t), (S * 3, t + random.uniform(-10, 10))], fill=col, width=w)
     # 最終手やタップしたマスのハイライト
     if random.random() < 0.15:
         hl = random.choice([(150, 200, 255), (255, 230, 120), (255, 180, 160), (200, 230, 170), (230, 200, 150)])
@@ -202,7 +234,7 @@ def sample(seed):
         d.line([(p, 0), (p, 3 * S)], fill=st["line"], width=st["line_w"])
         d.line([(0, p), (3 * S, p)], fill=st["line"], width=st["line_w"])
     # 星 (4つ角の点) をときどき
-    if random.random() < 0.1:
+    if random.random() < 0.3:
         for x, y in [(S, S), (2 * S, S), (S, 2 * S), (2 * S, 2 * S)]:
             r = random.randint(2, 5)
             d.ellipse([x - r, y - r, x + r, y + r], fill=st["line"])
@@ -212,7 +244,7 @@ def sample(seed):
         for gx in range(3):
             center = gx == 1 and gy == 1
             if center:
-                if random.random() < 0.3:
+                if random.random() < 0.35:
                     continue
                 kind, gote = random_kind(), random.random() < 0.5
                 label = class_index(kind, gote)
@@ -242,9 +274,11 @@ def sample(seed):
         buf = io.BytesIO()
         crop.save(buf, "JPEG", quality=random.randint(30, 90))
         crop = Image.open(io.BytesIO(buf.getvalue())).convert("RGB")
-    g = np.asarray(crop.resize((CELL, CELL), Image.BILINEAR).convert("L"), dtype=np.float32)
-    g = g * random.uniform(0.8, 1.2) + random.uniform(-25, 25) + np.random.normal(0, random.uniform(0, 6), g.shape)
-    return np.clip(g, 0, 255).astype(np.uint8), label
+    a = np.asarray(crop.resize((CELL, CELL), Image.BILINEAR), dtype=np.float32)
+    x = rgb_to_input(a).astype(np.float32)
+    x[0] = x[0] * random.uniform(0.8, 1.2) + random.uniform(-25, 25) + np.random.normal(0, random.uniform(0, 6), x[0].shape)
+    x[1] = x[1] * random.uniform(0.7, 1.3) + np.random.normal(0, random.uniform(0, 4), x[1].shape)
+    return np.clip(x, 0, 255).astype(np.uint8), label
 
 
 def init_worker():
@@ -273,7 +307,7 @@ def main():
         n = min(64, len(x))
         sheet = Image.new("L", (8 * CELL, (n + 7) // 8 * CELL))
         for i in range(n):
-            sheet.paste(Image.fromarray(x[i]), ((i % 8) * CELL, (i // 8) * CELL))
+            sheet.paste(Image.fromarray(x[i][0]), ((i % 8) * CELL, (i // 8) * CELL))
         sheet.save(a.preview)
         print([CLASSES[v] for v in y[:n]])
 

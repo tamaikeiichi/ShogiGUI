@@ -23,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -83,8 +84,10 @@ fun ShogiBoard(
     moveArrows: List<MoveArrow> = emptyList(),
     // 盤面9x9マス部分の画面上の位置を通知する（打つ手の矢印を持ち駒から盤面へ引くために使用）
     onBoardBoxPositioned: (LayoutCoordinates) -> Unit = {},
-    // 見直してほしいマス (画像から読み取った局面で、読み取りに自信がないマス) に枠を付ける
+    // 見直してほしいマス (画像から読み取った局面で、読み取りに自信がないマス) に「?」を重ねる
     markedSquares: Set<Pair<Int, Int>> = emptySet(),
+    // 「?」のマスに半透明で見せる駒の候補
+    ghostPieces: Map<Pair<Int, Int>, Piece> = emptyMap(),
 ) {
     val boardColor = when (pvColorIndex) {
         1 -> MaterialTheme.colorScheme.primaryContainer
@@ -165,21 +168,35 @@ fun ShogiBoard(
                             }
                             val squareInteractionSource = remember(row, col) { MutableInteractionSource() }
 
-                            ShogiSquare(
+                            Box(
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxHeight()
                                     .border(0.5.dp, cellColor)
                                     .background(bgColor)
-                                    .then(if (clickedPos in markedSquares) Modifier.padding(1.dp).border(2.dp, markColor, RoundedCornerShape(4.dp)) else Modifier)
                                     .clickable(
                                         interactionSource = squareInteractionSource,
                                         indication = null
                                     ) { onSquareClick(actualRow, actualCol) },
-                                piece = piece,
-                                isFlipped = isFlipped,
-                                fontSize = pieceFontSize
-                            )
+                                contentAlignment = Alignment.Center
+                            ) {
+                                val ghost = if (piece == null) ghostPieces[clickedPos] else null
+                                ShogiSquare(
+                                    modifier = Modifier.fillMaxSize().then(if (ghost != null) Modifier.alpha(0.35f) else Modifier),
+                                    piece = piece ?: ghost,
+                                    isFlipped = isFlipped,
+                                    fontSize = pieceFontSize
+                                )
+                                // 見直してほしいマスには、駒の上に半透明の「?」を重ねる
+                                if (clickedPos in markedSquares) {
+                                    Text(
+                                        "?",
+                                        color = markColor.copy(alpha = 0.55f),
+                                        fontSize = pieceFontSize * 1.1f,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
                         }
                     }
                 }

@@ -14,7 +14,7 @@ import torch
 from PIL import Image, ImageDraw
 
 import gen
-from common import CELL, CLASSES, KINDS, class_index
+from common import CELL, CLASSES, KINDS, class_index, cell_array, rgb_to_input
 from train import Net, normalize
 
 
@@ -64,33 +64,43 @@ def line_scores(g):
     for i in range(3, n - 3):
         a, b, v = g[i - 3], g[i + 3], g[i]
         out[i] = max(((np.minimum(a, b) - v) > 18).sum(), ((v - np.maximum(a, b)) > 18).sum())
-    return np.array([out[max(0, i - 1):i + 2].max() for i in range(n)])
+    # 少し傾いた線は隣の行に分かれるので、探すときは ±1 行の和、端を合わせるときは元の値を使う
+    return np.array([out[max(0, i - 1):i + 2].sum() for i in range(n)]), out
 
 
-def best_grid(score, short):
+def best_grid(scores, short):
+    score, exact = scores
     n = len(score)
     near = np.array([score[max(0, i - 2):i + 3].max() for i in range(n)])
     best, bo, bs = 0, 0, 0
     s = short / 30
+    peak = near.max()
     while s <= n / 9:
-        need = s * 9 * 0.5
+        # 盤の幅の半分以上が線の行で、しかも画像で一番はっきりした線の 1/4 以上のものだけを数える
+        # (駒の縁などの弱い線で、半分の間隔の偽の格子ができないように)
+        need = max(s * 9 * 0.5, peak * 0.25)
         idx = (np.arange(0, n - 9 * s)[:, None] + np.arange(10)[None, :] * s).astype(int)
         v = near[np.clip(idx, 0, n - 1)]
         ok = v >= need
-        val = ok.sum(1) * 1e6 + np.where(ok, np.minimum(v, s * 9), 0).sum(1)
+        # 内側の 8 本を優先する: 外枠は線ではなく盤の縁 (色の変わり目) のことがあり、欠けるならたいてい両端
+        val = ok[:, 1:9].sum(1) * 2e6 + ok.sum(1) * 1e6 + np.where(ok, np.minimum(v, s * 9), 0).sum(1)
         val[ok.sum(1) < 8] = 0
         if len(val) and val.max() > best:
             best, bo, bs = val.max(), int(val.argmax()), s
+            ends = (ok[bo, 0], ok[bo, 9])
         s += 0.25
     if best <= 0:
         return None
 
-    def refine(p):
+    def refine(p, found):
+        # 線が見つかった端だけ、近くで一番はっきりした線に合わせる。見つからなかった端は内側の線の間隔から決める
+        if not found:
+            return p
         r = int(bs * 0.3)
         c = int(p)
         lo, hi = max(0, c - r), min(n - 1, c + r)
-        return lo + int(score[lo:hi + 1].argmax())
-    return refine(bo), refine(bo + 9 * bs)
+        return lo + int(exact[lo:hi + 1].argmax())
+    return refine(bo, ends[0]), refine(bo + 9 * bs, ends[1])
 
 
 def locate(img):
@@ -108,10 +118,10 @@ def locate(img):
 def read_cells(model, img, box):
     l, t, r, b = box
     cw, ch = (r - l) / 9, (b - t) / 9
-    cells = [np.asarray(img.crop((int(l + c * cw), int(t + rr * ch), int(l + (c + 1) * cw), int(t + (rr + 1) * ch)))
-                        .resize((CELL, CELL), Image.BILINEAR).convert("L")) for rr in range(9) for c in range(9)]
+    cells = [cell_array(img.crop((int(l + c * cw), int(t + rr * ch), int(l + (c + 1) * cw), int(t + (rr + 1) * ch))))
+             for rr in range(9) for c in range(9)]
     with torch.no_grad():
-        p = torch.softmax(model(normalize(torch.from_numpy(np.stack(cells)).unsqueeze(1))), 1).numpy()
+        p = torch.softmax(model(normalize(torch.from_numpy(np.stack(cells)))), 1).numpy()
     return p.argmax(1).reshape(9, 9)
 
 
@@ -152,10 +162,10 @@ def read_warped(model, img, corners):
     sq = [(0, 0), (size, 0), (size, size), (0, size)]
     inv = gen.perspective_coeffs(sq, corners)
     flat = img.transform((size, size), Image.PERSPECTIVE, inv, Image.BILINEAR, fillcolor=(255, 255, 255))
-    g = np.asarray(flat.convert("L"))
-    cells = [g[r * CELL:(r + 1) * CELL, c * CELL:(c + 1) * CELL] for r in range(9) for c in range(9)]
+    a = rgb_to_input(np.asarray(flat.convert("RGB"), dtype=np.float32))
+    cells = [a[:, r * CELL:(r + 1) * CELL, c * CELL:(c + 1) * CELL] for r in range(9) for c in range(9)]
     with torch.no_grad():
-        p = torch.softmax(model(normalize(torch.from_numpy(np.stack(cells)).unsqueeze(1))), 1).numpy()
+        p = torch.softmax(model(normalize(torch.from_numpy(np.stack(cells)))), 1).numpy()
     return p.argmax(1).reshape(9, 9)
 
 

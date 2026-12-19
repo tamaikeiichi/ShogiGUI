@@ -637,6 +637,11 @@ class MainActivity : ComponentActivity() {
                 // 画像から局面を読み込む: 読み込んだ画像・盤の四隅・読み取り中か
                 var importBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
                 var importCorners by remember { mutableStateOf<List<android.graphics.PointF>>(emptyList()) }
+                // 最後に読み取った画像と、そのときの「後手から見た盤」「詰将棋」。局面編集から枠の合わせ直しに戻るときに使う
+                var lastImportBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+                // カメラで盤を写す画面 (映像の中の盤の枠をその場で見せる)
+                var showCamera by remember { mutableStateOf(false) }
+                var importFromGote by remember { mutableStateOf(false) }
                 var importBusy by remember { mutableStateOf(false) }
                 val boardCnn = remember { lazy { BoardCnn(assets.open("board_cnn.weights")) } }
                 val openBoardImage: (Uri) -> Unit = { uri ->
@@ -657,6 +662,7 @@ class MainActivity : ComponentActivity() {
                             Toast.makeText(this@MainActivity, R.string.import_failed, Toast.LENGTH_SHORT).show()
                         } else {
                             importCorners = loaded.second
+                            importFromGote = false
                             importBitmap = loaded.first
                         }
                     }
@@ -665,13 +671,6 @@ class MainActivity : ComponentActivity() {
                     if (uri != null) openBoardImage(uri)
                 }
                 // カメラで撮った写真は、アプリのキャッシュの決まったファイルに書いてもらう
-                val cameraUri = remember {
-                    val dir = java.io.File(cacheDir, "camera").apply { mkdirs() }
-                    androidx.core.content.FileProvider.getUriForFile(this@MainActivity, "$packageName.fileprovider", java.io.File(dir, "board.jpg"))
-                }
-                val takePictureLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
-                    if (ok) openBoardImage(cameraUri)
-                }
                 LaunchedEffect(sharedImageUri.value) {
                     val uri = sharedImageUri.value ?: return@LaunchedEffect
                     sharedImageUri.value = null
@@ -855,7 +854,8 @@ class MainActivity : ComponentActivity() {
                     }, isBoardFlipped, boardModifier,
                         if (editing != null) null else currentNode.lastFrom, if (editing != null) null else currentNode.lastTo,
                         if (editing != null) 0 else currentNode.pvColorIndex, if (editing != null) emptyList() else moveArrows, onBoardBoxPositioned,
-                        markedSquares = editing?.uncertain?.toSet() ?: emptySet())
+                        markedSquares = editing?.uncertain?.toSet() ?: emptySet(),
+                        ghostPieces = editing?.guesses?.toMap() ?: emptyMap())
                 }
 
                 // レイアウトは3種類:
@@ -902,7 +902,14 @@ class MainActivity : ComponentActivity() {
 
                 // 形勢グラフ (樹形図) とボタンの行。下部バーか、横長の画面では右の列の下に置く
                 val controls: @Composable (Boolean) -> Unit = { grid ->
-                            if (editing != null) PositionEditPanel(editing) { finishEditing() } else
+                            if (editing != null) PositionEditPanel(
+                                editing,
+                                // 画像から読み取った局面なら、写真の枠を合わせ直す画面へ戻れる (今の編集は捨てる)
+                                onBackToImage = lastImportBitmap?.takeIf { editing.fromImage }?.let { bmp -> {
+                                    editState = null
+                                    importBitmap = bmp
+                                } }
+                            ) { finishEditing() } else
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1338,7 +1345,7 @@ class MainActivity : ComponentActivity() {
                             MenuItem(Icons.Outlined.PhotoCamera,
                                 text = { Text(stringResource(R.string.menu_import_camera)) },
                                 enabled = notEditing,
-                                onClick = { takePictureLauncher.launch(cameraUri); showMenu = false })
+                                onClick = { showCamera = true; showMenu = false })
                             MenuItem(Icons.AutoMirrored.Outlined.Backspace,
                                 text = { Text(stringResource(R.string.menu_delete_last_move)) },
                                 // 本譜・分岐の最後の手（次の手がない局面）を表示しているときだけ使える
@@ -1501,17 +1508,36 @@ class MainActivity : ComponentActivity() {
                 }
                 }
 
+                if (showCamera) {
+                    androidx.activity.compose.BackHandler { showCamera = false }
+                    CameraBoardScreen(
+                        onCaptured = { bmp, corners ->
+                            showCamera = false
+                            importCorners = corners
+                            importFromGote = false
+                            importBitmap = bmp
+                        },
+                        onCancel = { showCamera = false }
+                    )
+                }
+
                 importBitmap?.let { bmp ->
                     androidx.activity.compose.BackHandler(enabled = !importBusy) { importBitmap = null }
                     BoardImportScreen(
                         bitmap = bmp,
                         initialCorners = importCorners,
+                        initialFromGote = importFromGote,
                         busy = importBusy,
                         onRecognize = { corners, fromGote ->
                             importBusy = true
+                            lastImportBitmap = bmp
+                            importCorners = corners; importFromGote = fromGote
                             coroutineScope.launch {
                                 val rec = withContext(Dispatchers.Default) {
-                                    BoardRecognizer.recognize(boardCnn.value, bmp, corners).let { if (fromGote) it.rotated() else it }
+                                    BoardRecognizer.recognize(boardCnn.value, bmp, corners)
+                                        .let { if (fromGote) it.rotated() else it }
+                                        // 玉が 1 枚だけなら詰将棋とみなす (残りの駒は後手の持ち駒)。双玉なら実戦と同じ扱い
+                                        .let { if (it.looksLikeTsume()) it.asTsume() else it }
                                 }
                                 importBusy = false
                                 importBitmap = null
