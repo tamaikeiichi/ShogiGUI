@@ -22,6 +22,8 @@ object TiltedBoardLocator {
     private const val TILT = 30f
     private const val ANGLE_STEP = 0.5f
     private const val RIDGE = 14f
+    // 格子が線に乗る度合いがこれより低ければ、候補を広げて選び直す
+    private const val WEAK_SUPPORT = 0.4f
 
     // 直線 x cosθ + y sinθ = ρ (θ は度)
     private data class Line(val theta: Float, val rho: Float, val votes: Float)
@@ -61,15 +63,22 @@ object TiltedBoardLocator {
         val cy = (linePos(hs[0].first, w / 2f) + linePos(hs[0].second, w / 2f)) / 2
         bestTen(hl, cx, short, w.toFloat(), true).let { if (it.isNotEmpty()) hs = it }
         bestTen(vl, cy, short, h.toFloat(), false).let { if (it.isNotEmpty()) vs = it }
-        var best = -1f
-        var bestC: List<FloatArray>? = null
-        for ((top, bottom) in hs) for ((left, right) in vs) {
-            val c = listOf(intersect(top, left), intersect(top, right), intersect(bottom, right), intersect(bottom, left))
-            if (c.any { it == null }) continue
-            val corners = c.map { it!! }
-            val sup = gridSupport(corners, hMap, vMap, w, h) ?: continue
-            if (sup > best) { best = sup; bestC = corners }
+        // まず線の並びの良い順に 6 つずつ組み合わせて、格子が一番よく線に乗るものを選ぶ。
+        // それでもよく乗らないときは (盤の外枠の線が薄くて、その並びが上位に入らなかったなど)、候補を広げて選び直す
+        fun pick(n: Int): Pair<Float, List<FloatArray>?> {
+            var best = -1f
+            var bestC: List<FloatArray>? = null
+            for ((top, bottom) in hs.take(n)) for ((left, right) in vs.take(n)) {
+                val c = listOf(intersect(top, left), intersect(top, right), intersect(bottom, right), intersect(bottom, left))
+                if (c.any { it == null }) continue
+                val corners = c.map { it!! }
+                val sup = gridSupport(corners, hMap, vMap, w, h) ?: continue
+                if (sup > best) { best = sup; bestC = corners }
+            }
+            return Pair(best, bestC)
         }
+        var (best, bestC) = pick(6)
+        if (best < WEAK_SUPPORT) pick(Int.MAX_VALUE).let { if (it.first > best) { best = it.first; bestC = it.second } }
         val chosen = bestC ?: return null
         return refine(chosen, hMap, vMap, w, h, short)
     }
@@ -185,7 +194,7 @@ object TiltedBoardLocator {
                 return lineThrough(pts[0].first, pts[0].second, pts[1].first, pts[1].second)
             }
             out.add(Pair(end(0), end(9)))
-            if (out.size >= 6) break
+            if (out.size >= 40) break
         }
         return out
     }
