@@ -1,7 +1,7 @@
-- New position editor: choose "Edit position" in the menu to move pieces freely
-  Buttons beside a piece promote, unpromote or reverse it
-  Tap the trash to bring back pieces you threw away
-  Undo as many steps as you like
-  Editing a game with moves adds a branch; a new position is saved to the history
-- A scroll-down button appears while more menu items are below
-- The menu icon now has three lines, and Settings is at the bottom of the menu
+- New: read a position from a screenshot, photo or camera (TV and streaming layouts, tilted photos, pieces in hand, player names)
+  All on your device; images are never sent anywhere
+- While fixing it, the image floats over the board (drag to move, pinch to resize)
+- Pieces move with animation (can be turned off in the menu)
+- Licenses screen in the menu
+- Default think time 0.15 s (a saved value is kept)
+- Fixed analysis stopping on some game records
