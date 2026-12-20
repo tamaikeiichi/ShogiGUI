@@ -16,14 +16,15 @@ import kotlin.math.sin
 // 1. 罫線らしい画素を、横向きの線用と縦向きの線用に分けて拾う
 // 2. ハフ変換で、横に近い直線と縦に近い直線の候補を出す (傾きは ±30° まで)
 // 3. 横・縦それぞれで、遠近で間隔が少しずつ変わる 10 本の並びの候補を出す (外枠が線でなければ内側から延ばす)
-// 4. 横と縦の候補を組み合わせ、格子の内側の線が段ごと・筋ごとに一番よく本当の線に乗るものを選ぶ
-// 5. 四隅を少しずつ動かして合わせ直す
+// 4. 横と縦の候補を全部組み合わせ、格子の内側の線が段ごと・筋ごとによく本当の線に乗るものをいくつか選ぶ
+// 5. それぞれの四隅を少しずつ動かして合わせ直し、一番よく乗るものにする
+//    (交点から作った四隅は少しずれていて、正しい枠でも合わせ直す前は一段ずれた枠に負けることがある)
 object TiltedBoardLocator {
     private const val TILT = 30f
     private const val ANGLE_STEP = 0.5f
     private const val RIDGE = 14f
-    // 格子が線に乗る度合いがこれより低ければ、候補を広げて選び直す
-    private const val WEAK_SUPPORT = 0.4f
+    // 合わせ直してから比べる候補の数
+    private const val REFINE_N = 8
 
     // 直線 x cosθ + y sinθ = ρ (θ は度)
     private data class Line(val theta: Float, val rho: Float, val votes: Float)
@@ -63,24 +64,29 @@ object TiltedBoardLocator {
         val cy = (linePos(hs[0].first, w / 2f) + linePos(hs[0].second, w / 2f)) / 2
         bestTen(hl, cx, short, w.toFloat(), true).let { if (it.isNotEmpty()) hs = it }
         bestTen(vl, cy, short, h.toFloat(), false).let { if (it.isNotEmpty()) vs = it }
-        // まず線の並びの良い順に 6 つずつ組み合わせて、格子が一番よく線に乗るものを選ぶ。
-        // それでもよく乗らないときは (盤の外枠の線が薄くて、その並びが上位に入らなかったなど)、候補を広げて選び直す
-        fun pick(n: Int): Pair<Float, List<FloatArray>?> {
-            var best = -1f
-            var bestC: List<FloatArray>? = null
-            for ((top, bottom) in hs.take(n)) for ((left, right) in vs.take(n)) {
-                val c = listOf(intersect(top, left), intersect(top, right), intersect(bottom, right), intersect(bottom, left))
-                if (c.any { it == null }) continue
-                val corners = c.map { it!! }
-                val sup = gridSupport(corners, hMap, vMap, w, h) ?: continue
-                if (sup > best) { best = sup; bestC = corners }
-            }
-            return Pair(best, bestC)
+        // 横と縦の候補を全部組み合わせ、格子が線に乗る度合いの高い順にいくつかを選ぶ。
+        // 線の交点から作った四隅は少しずれていることが多いので、それぞれ合わせ直してから比べる
+        val raw = mutableListOf<Pair<Float, List<FloatArray>>>()
+        for ((top, bottom) in hs) for ((left, right) in vs) {
+            val c = listOf(intersect(top, left), intersect(top, right), intersect(bottom, right), intersect(bottom, left))
+            if (c.any { it == null }) continue
+            val corners = c.map { it!! }
+            val sup = gridSupport(corners, hMap, vMap, w, h) ?: continue
+            raw.add(Pair(sup, corners))
         }
-        var (best, bestC) = pick(6)
-        if (best < WEAK_SUPPORT) pick(Int.MAX_VALUE).let { if (it.first > best) { best = it.first; bestC = it.second } }
-        val chosen = bestC ?: return null
-        return refine(chosen, hMap, vMap, w, h, short)
+        raw.sortByDescending { it.first }
+        var best = -1f
+        var bestC: List<FloatArray>? = null
+        val tried = mutableListOf<List<FloatArray>>()
+        for ((_, c) in raw) {
+            if (tried.size >= REFINE_N) break
+            if (tried.any { t -> (0..3).all { hypot(t[it][0] - c[it][0], t[it][1] - c[it][1]) < short * 0.02f } }) continue
+            tried.add(c)
+            val r = refine(c, hMap, vMap, w, h, short)
+            val sup = gridSupport(r, hMap, vMap, w, h) ?: continue
+            if (sup > best) { best = sup; bestC = r }
+        }
+        return bestC
     }
 
     private fun angles(from: Float, to: Float): FloatArray {
