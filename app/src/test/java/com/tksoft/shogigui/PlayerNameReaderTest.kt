@@ -23,5 +23,7 @@ class PlayerNameReaderTest {
         assertNull(name("34手目/ 127手"))
         assertEquals(true to null, name("▲ 持ち時間 5:26"))
         assertEquals(true to null, name("▲ 金 2"))
+        // 盤の上の筋の数字「9 8 7 6 5 4 3 2 1」が化けたもの
+        assertEquals(null to null, name("A &|F 4A 2 9"))
     }
 }

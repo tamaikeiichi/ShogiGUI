@@ -130,6 +130,10 @@ object PlayerNameReader {
         if (NOT_NAME.any { s.contains(it) }) return null
         if (s.all { it in PIECE_CHARS }) return null
         if (!s.any { it.isLetter() }) return null
+        // 盤の筋の数字 (9 8 7 … 1) などを読み違えた、記号やばらばらの字ばかりのものは名前でない:
+        // 名前らしい記号以外を含まず、字が 2 つ以上続く所があること
+        if (s.any { !it.isLetterOrDigit() && it !in " -_.・'" }) return null
+        if (!Regex("\\p{L}{2}").containsMatchIn(s)) return null
         // 時刻 (05:25 など) を含むものは名前でない
         if (Regex("\\d{1,2}[:：]\\d{2}").containsMatchIn(s)) return null
         return s
