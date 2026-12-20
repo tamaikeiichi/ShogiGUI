@@ -10,9 +10,9 @@ import kotlin.math.hypot
 
 class TiltedBoardLocatorTest {
     // 画像を長い辺 640 に縮めた明るさにする (アプリと同じ縮め方ではないが、線を探すには十分近い)
-    private fun gray(f: File): Triple<FloatArray, Int, Int> {
+    private fun gray(f: File, side: Double = 640.0): Triple<FloatArray, Int, Int> {
         val src = ImageIO.read(f)
-        val sc = minOf(1.0, 640.0 / maxOf(src.width, src.height))
+        val sc = minOf(1.0, side / maxOf(src.width, src.height))
         val w = (src.width * sc).toInt(); val h = (src.height * sc).toInt()
         val img = java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_RGB)
         val gr = img.createGraphics()
@@ -44,9 +44,14 @@ class TiltedBoardLocatorTest {
         assumeTrue(dir != null)
         File(dir!!).listFiles { f -> f.name.matches(Regex("phone\\d+r\\.png")) }!!.sorted().forEach { f ->
             val src = ImageIO.read(f)
-            val sc = minOf(1.0, 640.0 / maxOf(src.width, src.height))
-            val (g, w, h) = gray(f)
-            val c = TiltedBoardLocator.findGray(g, w, h)
+            val sides = (System.getenv("LOC_SIDE") ?: "1280,640").split(",").map { it.toDouble() }
+            var c: List<FloatArray>? = null; var best = -1f; var sc = 1.0
+            // アプリの find と同じく、いくつかの大きさで探して格子がよく乗るほうにする (LOC_SIDE で変えられる)
+            for (side in sides) {
+                val (g, w, h) = gray(f, side)
+                val r = TiltedBoardLocator.findGrayScored(g, w, h) ?: continue
+                if (r.first > best) { best = r.first; c = r.second; sc = minOf(1.0, side / maxOf(src.width, src.height)) }
+            }
             println("${f.name} " + (c?.joinToString { "(${(it[0] / sc).toInt()}, ${(it[1] / sc).toInt()})" } ?: "none"))
         }
     }

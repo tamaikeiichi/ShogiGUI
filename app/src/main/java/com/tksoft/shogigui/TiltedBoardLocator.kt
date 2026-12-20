@@ -29,19 +29,29 @@ object TiltedBoardLocator {
     // 直線 x cosθ + y sinθ = ρ (θ は度)
     private data class Line(val theta: Float, val rho: Float, val votes: Float)
 
-    // 返り値: 左上・右上・右下・左下 (画像の座標)。見つからなければ null
-    fun find(bitmap: Bitmap, maxSide: Int = 640): List<PointF>? {
-        val sc = min(1f, maxSide.toFloat() / max(bitmap.width, bitmap.height))
-        val w = max(8, (bitmap.width * sc).toInt()); val h = max(8, (bitmap.height * sc).toInt())
-        val small = if (sc < 1f) Bitmap.createScaledBitmap(bitmap, w, h, true) else bitmap
-        val px = IntArray(w * h)
-        small.getPixels(px, 0, w, 0, 0, w, h)
-        val g = FloatArray(w * h) { val p = px[it]; ((p shr 16 and 0xff) * 299 + (p shr 8 and 0xff) * 587 + (p and 0xff) * 114) / 1000f }
-        return findGray(g, w, h)?.map { PointF(it[0] / sc, it[1] / sc) }
+    // 返り値: 左上・右上・右下・左下 (画像の座標)。見つからなければ null。
+    // 長い辺 maxSide と、alsoHalf ならその半分の大きさでも探し、格子がよく乗るほうにする
+    // (配信画面の小さな盤は細い線が縮めると消えるので大きく、写真の太い線や文字の多い画面は小さいほうが合うことがある)
+    fun find(bitmap: Bitmap, maxSide: Int = 1280, alsoHalf: Boolean = maxSide >= 1280): List<PointF>? {
+        var best: Pair<Float, List<PointF>>? = null
+        for (side in if (alsoHalf) listOf(maxSide, maxSide / 2) else listOf(maxSide)) {
+            val sc = min(1f, side.toFloat() / max(bitmap.width, bitmap.height))
+            val w = max(8, (bitmap.width * sc).toInt()); val h = max(8, (bitmap.height * sc).toInt())
+            val small = if (sc < 1f) Bitmap.createScaledBitmap(bitmap, w, h, true) else bitmap
+            val px = IntArray(w * h)
+            small.getPixels(px, 0, w, 0, 0, w, h)
+            val g = FloatArray(w * h) { val p = px[it]; ((p shr 16 and 0xff) * 299 + (p shr 8 and 0xff) * 587 + (p and 0xff) * 114) / 1000f }
+            val r = findGrayScored(g, w, h) ?: continue
+            if (best == null || r.first > best.first) best = Pair(r.first, r.second.map { PointF(it[0] / sc, it[1] / sc) })
+        }
+        return best?.second
     }
 
     // 縮めた画像の明るさ (w x h) から四隅を探す。返り値はその縮めた画像の座標 (テストでも使う)
-    fun findGray(g: FloatArray, w: Int, h: Int): List<FloatArray>? {
+    fun findGray(g: FloatArray, w: Int, h: Int): List<FloatArray>? = findGrayScored(g, w, h)?.second
+
+    // findGray と同じだが、格子が線に乗る度合い (大きいほど良い) も返す
+    fun findGrayScored(g: FloatArray, w: Int, h: Int): Pair<Float, List<FloatArray>>? {
         // 横の線らしさ (上下 2 画素より暗い・明るい) と縦の線らしさ
         val hMap = FloatArray(w * h); val vMap = FloatArray(w * h)
         for (y in 2 until h - 2) for (x in 2 until w - 2) {
@@ -86,7 +96,7 @@ object TiltedBoardLocator {
             val sup = gridSupport(r, hMap, vMap, w, h) ?: continue
             if (sup > best) { best = sup; bestC = r }
         }
-        return bestC
+        return bestC?.let { Pair(best, it) }
     }
 
     private fun angles(from: Float, to: Float): FloatArray {
