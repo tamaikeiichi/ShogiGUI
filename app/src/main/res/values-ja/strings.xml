@@ -137,6 +137,9 @@
     <string name="edit_undo">元に戻す</string>
     <string name="edit_done">完了</string>
     <string name="edit_back_to_image">写真に戻る</string>
+    <string name="edit_source_image">読み込んだ画像</string>
+    <string name="edit_hide_source_image">画像を閉じる</string>
+    <string name="edit_show_source_image">画像</string>
     <string name="camera_hint">盤を写してください。盤が見つかると枠が出ます</string>
     <string name="camera_shutter">撮影</string>
 </resources>

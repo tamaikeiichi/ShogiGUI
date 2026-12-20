@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material.icons.outlined.Crop
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Delete
@@ -546,13 +547,29 @@ fun TrashButton(state: PositionEditState, modifier: Modifier = Modifier) {
 // 局面編集中に、形勢グラフとボタンの代わりに出す欄。手番の切り替え・平手に戻す・元に戻す・完了
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun PositionEditPanel(state: PositionEditState, onBackToImage: (() -> Unit)? = null, onDone: () -> Unit) {
+fun PositionEditPanel(
+    state: PositionEditState,
+    onBackToImage: (() -> Unit)? = null,
+    // 読み込んだ画像の小窓を出しているか (null なら画像がないのでボタンを出さない) と、その切り替え
+    sourceImageShown: Boolean? = null,
+    onToggleSourceImage: () -> Unit = {},
+    onDone: () -> Unit
+) {
     Column(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.edit_title), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            // 読み込んだ画像を見ながら直すための小窓の表示・非表示
+            if (sourceImageShown != null) {
+                ToggleButton(checked = sourceImageShown, onCheckedChange = { onToggleSourceImage() }) {
+                    Icon(Icons.Outlined.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(stringResource(R.string.edit_show_source_image), maxLines = 1)
+                }
+                Spacer(Modifier.width(8.dp))
+            }
             // 手番 (つながったボタンのグループ)
             Row(horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
                 ToggleButton(

@@ -648,6 +648,9 @@ class MainActivity : ComponentActivity() {
                 var importCorners by remember { mutableStateOf<List<android.graphics.PointF>>(emptyList()) }
                 // 最後に読み取った画像と、そのときの「後手から見た盤」「詰将棋」。局面編集から枠の合わせ直しに戻るときに使う
                 var lastImportBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+                // 局面編集中に重ねて見せる、読み取った画像の盤のまわり (画面の盤と同じ向き) と、出しているか
+                var sourceImage by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+                var showSourceImage by remember { mutableStateOf(true) }
                 // カメラで盤を写す画面 (映像の中の盤の枠をその場で見せる)
                 var showCamera by remember { mutableStateOf(false) }
                 // 読み取る画像をカメラで撮ったか。そのときは枠を合わせる画面のキャンセルでカメラへ戻る
@@ -942,7 +945,9 @@ class MainActivity : ComponentActivity() {
                                 onBackToImage = lastImportBitmap?.takeIf { editing.fromImage }?.let { bmp -> {
                                     editState = null
                                     importBitmap = bmp
-                                } }
+                                } },
+                                sourceImageShown = showSourceImage.takeIf { editing.fromImage && sourceImage != null },
+                                onToggleSourceImage = { showSourceImage = !showSourceImage }
                             ) { finishEditing() } else
                             Column(
                                 modifier = Modifier
@@ -1289,6 +1294,16 @@ class MainActivity : ComponentActivity() {
                     scrollValue = { if (!showMaximized && !isWide) boardAreaScrollState.value else 0 }
                 )
 
+                // 局面編集: 読み取った画像を半透明の小窓で重ね、見比べながら直せるようにする
+                val srcImg = sourceImage
+                if (editing != null && editing.fromImage && srcImg != null && showSourceImage) {
+                    // 盤を裏返して表示しているときは、画像も回して盤と同じ向きにする
+                    val shown = remember(srcImg, isBoardFlipped) {
+                        if (!isBoardFlipped) srcImg
+                        else android.graphics.Bitmap.createBitmap(srcImg, 0, 0, srcImg.width, srcImg.height, android.graphics.Matrix().apply { postRotate(180f) }, true)
+                    }
+                    ImportImageOverlay(shown, onClose = { showSourceImage = false }, modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing))
+                }
                 // 局面編集: 駒の右隣りに出す成・不成・逆向きのポップアップ
                 editing?.let { EditPiecePopup(it, boardBoxCoords) }
                 EditFlyOverlay(
@@ -1617,6 +1632,8 @@ class MainActivity : ComponentActivity() {
                                         // 玉が 1 枚だけなら詰将棋とみなす (残りの駒は後手の持ち駒)。双玉なら実戦と同じ扱い
                                         .let { if (it.looksLikeTsume()) it.asTsume() else it }
                                 }
+                                sourceImage = withContext(Dispatchers.Default) { ImportImageCrop.crop(bmp, corners, fromGote) }
+                                showSourceImage = true
                                 importBusy = false
                                 importBitmap = null
                                 startEditingRecognized(rec)
