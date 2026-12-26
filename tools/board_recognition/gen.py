@@ -118,6 +118,8 @@ def board_style():
         "bold": random.random() < 0.3,
         # 駒の名前を 2 字で書く盤 (本物の駒・大盤)
         "full_names": random.random() < 0.3,
+        # 盤上の駒の傾き (度)。中継の盤には、駒をわざと少し傾けて描くものがある
+        "tilt": 12 if random.random() < 0.25 else 4,
     }
 
 
@@ -208,6 +210,7 @@ def perspective_coeffs(dst, src):
 
 
 # 駒ではない字 (対局者名・段位・ボタンの字など)。駒の字と数字 2..9 は入れない
+PIECE_CHARS = "歩香桂銀金角飛玉王と龍竜馬全圭杏"
 OTHER_TEXT = list("あいうえおかきくけこさしすせそたちつてなにぬねのはひふへほまみむめもやゆよらりるれろわをん"
                   "アイウエオカキクケコサシスセソタチツテナニヌネノハヒフヘホマミムメモヤユヨラリルレロワン"
                   "田中山川藤原佐木村井上小林高橋伊渡辺加斎吉松清水森池谷石内段級名人竜王位聖棋将手番先後勝負時間持残分秒"
@@ -218,7 +221,49 @@ def draw_other(img, st):
     """真ん中のマスに、駒ではないもの (字・記号・駒の一部) を描く"""
     d = ImageDraw.Draw(img)
     r = random.random()
-    if r < 0.45:  # 1..4 字の文字列
+    if 0.12 <= r < 0.3:
+        # 対局者名の横の肩書き (「竜王」「名人」「王将」…)。竜・王・将など駒の字を含むが駒ではない。
+        # 縦書きの名札も多い。駒の字が真ん中に来るように描く
+        title = random.choice(["竜王", "龍王", "名人", "王将", "王位", "王座", "棋王", "棋聖", "叡王", "王将戦", "竜王戦",
+                               "名人戦", "九段", "八段", "七段", "女王", "女流王将", "永世竜王", "十七世名人"])
+        name = random.choice(["", "藤井", "渡辺", "羽生", "豊島", "永瀬", "佐藤", "(聡)", "(明)"])
+        txt = name + title
+        k = random.choice([i for i, c in enumerate(txt) if c in PIECE_CHARS] or [len(txt) - 1])
+        size = S * random.uniform(0.25, 0.5)
+        f = font(st["font"], size)
+        if random.random() < 0.6:  # 縦書き
+            x = S * 1.5 + random.uniform(-S * 0.08, S * 0.08)
+            y0 = S * 1.5 + random.uniform(-S * 0.08, S * 0.08) - k * size * 1.05
+            for i, c in enumerate(txt):
+                d.text((x, y0 + i * size * 1.05), c, font=f, fill=st["text"], anchor="mm")
+        else:
+            x0 = S * 1.5 - d.textlength(txt[:k], font=f) - d.textlength(txt[k], font=f) / 2 + random.uniform(-S * 0.08, S * 0.08)
+            d.text((x0, S * 1.5 + random.uniform(-S * 0.08, S * 0.08)), txt, font=f, fill=st["text"], anchor="lm")
+    elif r < 0.12:
+        # 指し手の文字列 (「△6二飛」「▲7六歩」「同　歩(77)」など、中継の候補手や棋譜の欄)。
+        # 駒の字が真ん中に来ても、字が横に詰まって並んでいるので駒ではない
+        def move():
+            head = random.choice(["▲", "△", "☗", "☖", "", ""])
+            if random.random() < 0.2:
+                sq = "同　" if random.random() < 0.5 else "同"
+            else:
+                sq = random.choice("123456789１２３４５６７８９") + random.choice("一二三四五六七八九")
+            tail = random.choice(["", "", "成", "打", "不成"]) + (f"({random.randint(1, 9)}{random.randint(1, 9)})" if random.random() < 0.4 else "")
+            return head, sq, random.choice(PIECE_CHARS), tail
+        size = S * random.uniform(0.22, 0.5)
+        f = font(st["font"], size)
+        head, sq, pc, tail = move()
+        before = random.choice(["", move()[0] + "5" + "五" + "歩 ", "BEST ", str(random.randint(1, 5)) + " "]) + head + sq
+        x0 = S * 1.5 - d.textlength(before, font=f) - d.textlength(pc, font=f) / 2 + random.uniform(-S * 0.08, S * 0.08)
+        y = S * 1.5 + random.uniform(-S * 0.1, S * 0.1)
+        after = tail + "  " + "".join(move())
+        d.text((x0, y), before + pc + after, font=f, fill=st["text"], anchor="lm")
+        # 上下の行にも指し手が並ぶことが多い
+        for dy in (-1, 1):
+            if random.random() < 0.6:
+                d.text((x0 + random.uniform(-S * 0.3, S * 0.3), y + dy * size * random.uniform(1.3, 1.8)), "".join(move()) + "  " + "".join(move()),
+                       font=f, fill=st["text"], anchor="lm")
+    elif r < 0.55:  # 1..4 字の文字列
         txt = "".join(random.choice(OTHER_TEXT) for _ in range(random.randint(1, 4)))
         f = font(st["font"], S * random.uniform(0.2, 0.7))
         d.text((S * 1.5 + random.uniform(-S * 0.3, S * 0.3), S * 1.5 + random.uniform(-S * 0.2, S * 0.2)), txt,
@@ -288,7 +333,7 @@ def sample(seed):
         hl = random.choice([(150, 200, 255), (255, 230, 120), (255, 180, 160), (200, 230, 170), (230, 200, 150)])
         d.rectangle([S, S, 2 * S, 2 * S], fill=hl)
     label = 0
-    mode = random.choices(["piece", "hand", "other", "digit"], [0.65, 0.15, 0.1, 0.1])[0]
+    mode = random.choices(["piece", "hand", "other", "digit"], [0.6, 0.15, 0.15, 0.1])[0]
     # 盤の外 (駒台・持ち駒の欄) のように罫線のない所も学ぶ。駒台には罫線がない
     grid = mode != "hand" and random.random() >= 0.25
     for i in range(4) if grid else []:
@@ -338,7 +383,7 @@ def sample(seed):
                 if random.random() < 0.55:
                     continue
                 kind, gote = random_kind(), random.random() < 0.5
-            draw_piece(img, gx * S + S / 2, gy * S + S / 2, kind, gote, st)
+            draw_piece(img, gx * S + S / 2, gy * S + S / 2, kind, gote, st, tilt=st["tilt"])
 
     # 少しずらし・拡大縮小して真ん中のマスを切り出す (盤から切り出すときのずれ)
     j = S * 0.08
